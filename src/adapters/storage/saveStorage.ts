@@ -30,6 +30,37 @@ export interface SaveLoadResult {
   error?: string;
 }
 
+export interface SaveWriteOptions {
+  tabId?: string;
+  expectedRevision?: number;
+  forceTakeover?: boolean;
+}
+
+export interface ClearSaveOptions {
+  forceClearFutureSchema?: boolean;
+}
+
+export class SaveConflictError extends Error {
+  readonly remoteRevision: number;
+  readonly expectedRevision: number;
+  readonly holderTabId?: string;
+
+  constructor(message: string, remoteRevision: number, expectedRevision: number, holderTabId?: string) {
+    super(message);
+    this.name = 'SaveConflictError';
+    this.remoteRevision = remoteRevision;
+    this.expectedRevision = expectedRevision;
+    this.holderTabId = holderTabId;
+  }
+}
+
+export class FutureSchemaError extends Error {
+  constructor(message = 'Saved career was created by a newer version of Poker Life.') {
+    super(message);
+    this.name = 'FutureSchemaError';
+  }
+}
+
 export interface SaveWriteResult {
   ok: boolean;
   revision: number;
@@ -39,14 +70,77 @@ export interface SaveWriteResult {
 export interface SaveStorageAdapter {
   load(): Promise<GameState | null>;
   loadDetailed?(): Promise<SaveLoadResult>;
-  save(state: GameState): Promise<void>;
-  clear(): Promise<void>;
+  save(state: GameState, options?: SaveWriteOptions): Promise<void>;
+  clear(options?: ClearSaveOptions): Promise<void>;
+  getKnownRevision?(): number;
+  acquireLease?(tabId: string, force?: boolean): boolean;
+  releaseLease?(tabId: string): void;
 }
 
 const PRIMARY_KEY = 'poker_life_save_v1';
 const BACKUP_KEY = 'poker_life_backup_v1';
+export const WRITER_LEASE_KEY = 'poker_life_writer_lease_v1';
+const WRITER_LEASE_TTL_MS = 12_000;
 const IDB_NAME = 'poker_life_db';
 const IDB_STORE = 'saves';
+
+export interface WriterLeaseRecord {
+  tabId: string;
+  expiresAtMs: number;
+  updatedAtMs: number;
+}
+
+export function readWriterLease(): WriterLeaseRecord | null {
+  try {
+    const raw = localStorage.getItem(WRITER_LEASE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WriterLeaseRecord>;
+    if (
+      typeof parsed.tabId === 'string' &&
+      typeof parsed.expiresAtMs === 'number' &&
+      Number.isFinite(parsed.expiresAtMs)
+    ) {
+      return {
+        tabId: parsed.tabId,
+        expiresAtMs: parsed.expiresAtMs,
+        updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : parsed.expiresAtMs,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function acquireWriterLease(tabId: string, force = false, nowMs = Date.now()): boolean {
+  try {
+    const current = readWriterLease();
+    if (!force && current && current.tabId !== tabId && current.expiresAtMs > nowMs) {
+      return false;
+    }
+    const next: WriterLeaseRecord = {
+      tabId,
+      updatedAtMs: nowMs,
+      expiresAtMs: nowMs + WRITER_LEASE_TTL_MS,
+    };
+    localStorage.setItem(WRITER_LEASE_KEY, JSON.stringify(next));
+    return true;
+  } catch {
+    // If localStorage is blocked (e.g. strict private mode), do not hard-fail single tab
+    return true;
+  }
+}
+
+export function releaseWriterLease(tabId: string): void {
+  try {
+    const current = readWriterLease();
+    if (current && current.tabId === tabId) {
+      localStorage.removeItem(WRITER_LEASE_KEY);
+    }
+  } catch {
+    // Ignore storage errors on unload
+  }
+}
 
 const REQUIRED_ATTRIBUTES: AttributeId[] = [
   'intelligence',
@@ -73,7 +167,7 @@ const VALID_DELIVERY_STATUSES = new Set([
 ]);
 
 function isFiniteInt(n: unknown): n is number {
-  return typeof n === 'number' && Number.isFinite(n) && Number.isInteger(n);
+  return typeof n === 'number' && Number.isSafeInteger(n);
 }
 
 function isFiniteNonNegInt(n: unknown): n is number {
@@ -286,7 +380,7 @@ export function parseSaveEnvelopeMeta(
       return { meta: null, futureSchema: false };
     }
     const saveRevision =
-      typeof parsed.saveRevision === 'number' && Number.isFinite(parsed.saveRevision)
+      typeof parsed.saveRevision === 'number' && Number.isSafeInteger(parsed.saveRevision)
         ? parsed.saveRevision
         : 0;
     const savedAtMs =
@@ -312,81 +406,143 @@ function isCandidateNewer(a: ParsedEnvelopeMeta, b: ParsedEnvelopeMeta): boolean
   return a.state.lastProcessedAtMs > b.state.lastProcessedAtMs;
 }
 
+/**
+ * Shared in-memory backing store so tests can simulate two concurrent browser tabs
+ * contending over the same primary/backup save & single-writer lease.
+ */
+export interface SharedInMemoryBacking {
+  primary: string | null;
+  backup: string | null;
+  lease: WriterLeaseRecord | null;
+}
+
+export function createSharedInMemoryBacking(): SharedInMemoryBacking {
+  return { primary: null, backup: null, lease: null };
+}
+
 export class InMemoryStorageAdapter implements SaveStorageAdapter {
-  private primary: string | null = null;
-  private backup: string | null = null;
-  private revision = 0;
+  private readonly backing: SharedInMemoryBacking;
+  private knownRevision = 0;
+
+  constructor(backing?: SharedInMemoryBacking) {
+    this.backing = backing ?? createSharedInMemoryBacking();
+  }
+
+  getKnownRevision(): number {
+    return this.knownRevision;
+  }
+
+  acquireLease(tabId: string, force = false): boolean {
+    const nowMs = Date.now();
+    const cur = this.backing.lease;
+    if (!force && cur && cur.tabId !== tabId && cur.expiresAtMs > nowMs) {
+      return false;
+    }
+    this.backing.lease = {
+      tabId,
+      updatedAtMs: nowMs,
+      expiresAtMs: nowMs + WRITER_LEASE_TTL_MS,
+    };
+    return true;
+  }
+
+  releaseLease(tabId: string): void {
+    if (this.backing.lease?.tabId === tabId) {
+      this.backing.lease = null;
+    }
+  }
 
   async loadDetailed(): Promise<SaveLoadResult> {
-    const p = parseSaveEnvelopeMeta(this.primary);
-    const b = parseSaveEnvelopeMeta(this.backup);
-    if (p.futureSchema || b.futureSchema) {
-      return {
-        state: null,
-        revision: 0,
-        source: 'none',
-        recoveredFromBackup: false,
-        futureSchemaDetected: true,
-        error: 'Saved career was created by a newer version of the game.',
-      };
+    const result = selectBestSaveCandidate([
+      { source: 'memory', isBackup: false, raw: this.backing.primary },
+      { source: 'memory', isBackup: true, raw: this.backing.backup },
+    ]);
+    if (result.state) {
+      this.knownRevision = Math.max(this.knownRevision, result.revision);
     }
-    if (p.meta) {
-      this.revision = Math.max(this.revision, p.meta.saveRevision);
-      return {
-        state: p.meta.state,
-        revision: p.meta.saveRevision,
-        source: 'memory',
-        recoveredFromBackup: false,
-        futureSchemaDetected: false,
-      };
-    }
-    if (b.meta) {
-      this.revision = Math.max(this.revision, b.meta.saveRevision);
-      return {
-        state: b.meta.state,
-        revision: b.meta.saveRevision,
-        source: 'memory',
-        recoveredFromBackup: true,
-        futureSchemaDetected: false,
-      };
-    }
-    return {
-      state: null,
-      revision: 0,
-      source: 'none',
-      recoveredFromBackup: false,
-      futureSchemaDetected: false,
-    };
+    return result;
   }
 
   async load(): Promise<GameState | null> {
     return (await this.loadDetailed()).state;
   }
 
-  async save(state: GameState): Promise<void> {
+  async save(state: GameState, options?: SaveWriteOptions): Promise<void> {
     if (!isValidGameState(state)) {
       throw new Error('Refusing to overwrite save with invalid state.');
     }
-    this.revision += 1;
-    const serialized = serializeSaveEnvelope(state, this.revision);
-    if (this.primary && parseSaveEnvelope(this.primary)) {
-      this.backup = this.primary;
+
+    const current = selectBestSaveCandidate([
+      { source: 'memory', isBackup: false, raw: this.backing.primary },
+      { source: 'memory', isBackup: true, raw: this.backing.backup },
+    ]);
+    if (current.futureSchemaDetected) {
+      throw new FutureSchemaError();
     }
-    this.primary = serialized;
+
+    const expectedRevision = options?.expectedRevision ?? this.knownRevision;
+    const remoteRevision = current.revision;
+    const nowMs = Date.now();
+
+    if (options?.tabId && !options.forceTakeover) {
+      const lease = this.backing.lease;
+      if (lease && lease.tabId !== options.tabId && lease.expiresAtMs > nowMs) {
+        throw new SaveConflictError(
+          'Another tab holds the active save writer lease.',
+          remoteRevision,
+          expectedRevision,
+          lease.tabId,
+        );
+      }
+    }
+
+    if (!options?.forceTakeover && remoteRevision > expectedRevision) {
+      throw new SaveConflictError(
+        `Remote save revision (${remoteRevision}) is newer than local (${expectedRevision}).`,
+        remoteRevision,
+        expectedRevision,
+      );
+    }
+
+    if (options?.tabId) {
+      this.acquireLease(options.tabId, Boolean(options.forceTakeover));
+    }
+
+    const nextRevision = Math.max(this.knownRevision, remoteRevision) + 1;
+    const serialized = serializeSaveEnvelope(state, nextRevision);
+    if (this.backing.primary && parseSaveEnvelope(this.backing.primary)) {
+      this.backing.backup = this.backing.primary;
+    }
+    this.backing.primary = serialized;
+    this.knownRevision = nextRevision;
   }
 
-  async clear(): Promise<void> {
-    this.primary = null;
-    this.backup = null;
-    this.revision = 0;
+  async clear(options?: ClearSaveOptions): Promise<void> {
+    const current = selectBestSaveCandidate([
+      { source: 'memory', isBackup: false, raw: this.backing.primary },
+      { source: 'memory', isBackup: true, raw: this.backing.backup },
+    ]);
+    if (current.futureSchemaDetected && !options?.forceClearFutureSchema) {
+      throw new FutureSchemaError(
+        'Refusing to clear save created by a newer version without explicit confirmation.',
+      );
+    }
+    this.backing.primary = null;
+    this.backing.backup = null;
+    this.backing.lease = null;
+    this.knownRevision = 0;
   }
 
   corruptPrimaryForTest(): void {
-    this.primary = '{"corrupt": true';
+    this.backing.primary = '{"corrupt": true';
   }
 
   injectRawPrimaryForTest(raw: string): void {
-    this.primary = raw;
+    this.backing.primary = raw;
+  }
+
+  injectRawBackupForTest(raw: string): void {
+    this.backing.backup = raw;
   }
 }
 
@@ -457,6 +613,12 @@ async function idbDelete(key: string): Promise<void> {
 /**
  * Resolves the newest valid save across IndexedDB and localStorage primaries & backups
  * using monotonic (saveRevision, savedAtMs, lastProcessedAtMs) ordering.
+ *
+ * CRITICAL SAFETY INVARIANT:
+ * If ANY candidate (IDB or localStorage, primary or backup) contains a future schemaVersion
+ * (> SAVE_SCHEMA_VERSION), this function MUST refuse loading older v1 candidates and return
+ * { state: null, futureSchemaDetected: true } so an older app build can NEVER silently overwrite
+ * or downgrade newer career progress.
  */
 export function selectBestSaveCandidate(candidates: {
   source: SaveLoadResult['source'];
@@ -483,13 +645,24 @@ export function selectBestSaveCandidate(candidates: {
     }
   }
 
+  if (futureSchemaDetected) {
+    return {
+      state: null,
+      revision: 0,
+      source: 'none',
+      recoveredFromBackup: false,
+      futureSchemaDetected: true,
+      error: 'Saved career was created by a newer version of Poker Life.',
+    };
+  }
+
   if (bestPrimary) {
     return {
       state: bestPrimary.meta.state,
       revision: bestPrimary.meta.saveRevision,
       source: bestPrimary.source,
       recoveredFromBackup: false,
-      futureSchemaDetected,
+      futureSchemaDetected: false,
     };
   }
   if (bestBackup) {
@@ -498,7 +671,7 @@ export function selectBestSaveCandidate(candidates: {
       revision: bestBackup.meta.saveRevision,
       source: bestBackup.source,
       recoveredFromBackup: true,
-      futureSchemaDetected,
+      futureSchemaDetected: false,
     };
   }
   return {
@@ -506,10 +679,7 @@ export function selectBestSaveCandidate(candidates: {
     revision: 0,
     source: 'none',
     recoveredFromBackup: false,
-    futureSchemaDetected,
-    error: futureSchemaDetected
-      ? 'Saved career was created by a newer version of Poker Life.'
-      : undefined,
+    futureSchemaDetected: false,
   };
 }
 
@@ -518,7 +688,24 @@ export class BrowserSaveStorageAdapter implements SaveStorageAdapter {
   private writeQueue: Promise<void> = Promise.resolve();
   private lastPrimaryRaw: string | null = null;
 
-  async loadDetailed(): Promise<SaveLoadResult> {
+  getKnownRevision(): number {
+    return this.lastRevision;
+  }
+
+  acquireLease(tabId: string, force = false): boolean {
+    return acquireWriterLease(tabId, force);
+  }
+
+  releaseLease(tabId: string): void {
+    releaseWriterLease(tabId);
+  }
+
+  private async readAllRaw(): Promise<{
+    idbPrimary: string | null;
+    idbBackup: string | null;
+    lsPrimary: string | null;
+    lsBackup: string | null;
+  }> {
     const [idbPrimary, idbBackup] = await Promise.all([
       idbGet(PRIMARY_KEY),
       idbGet(BACKUP_KEY),
@@ -532,6 +719,11 @@ export class BrowserSaveStorageAdapter implements SaveStorageAdapter {
     } catch {
       // Storage blocked in private mode; rely on IDB
     }
+    return { idbPrimary, idbBackup, lsPrimary, lsBackup };
+  }
+
+  async loadDetailed(): Promise<SaveLoadResult> {
+    const { idbPrimary, idbBackup, lsPrimary, lsBackup } = await this.readAllRaw();
 
     const result = selectBestSaveCandidate([
       { source: 'idb_primary', isBackup: false, raw: idbPrimary },
@@ -559,22 +751,61 @@ export class BrowserSaveStorageAdapter implements SaveStorageAdapter {
     return (await this.loadDetailed()).state;
   }
 
-  async save(state: GameState): Promise<void> {
+  async save(state: GameState, options?: SaveWriteOptions): Promise<void> {
     if (!isValidGameState(state)) {
       throw new Error('Refusing to overwrite save with invalid state.');
     }
 
     // Serialize concurrent writes so backup/primary never interleave
     const task = this.writeQueue.then(async () => {
-      this.lastRevision += 1;
-      const serialized = serializeSaveEnvelope(state, this.lastRevision);
+      // Write-time transactional check across IDB + localStorage + writer lease
+      const { idbPrimary, idbBackup, lsPrimary, lsBackup } = await this.readAllRaw();
+      const latest = selectBestSaveCandidate([
+        { source: 'idb_primary', isBackup: false, raw: idbPrimary },
+        { source: 'ls_primary', isBackup: false, raw: lsPrimary },
+        { source: 'idb_backup', isBackup: true, raw: idbBackup },
+        { source: 'ls_backup', isBackup: true, raw: lsBackup },
+      ]);
+
+      if (latest.futureSchemaDetected) {
+        throw new FutureSchemaError();
+      }
+
+      const expectedRevision = options?.expectedRevision ?? this.lastRevision;
+      const remoteRevision = latest.revision;
+
+      if (options?.tabId && !options.forceTakeover) {
+        const lease = readWriterLease();
+        if (lease && lease.tabId !== options.tabId && lease.expiresAtMs > Date.now()) {
+          throw new SaveConflictError(
+            'Another browser tab holds the active save writer lease.',
+            remoteRevision,
+            expectedRevision,
+            lease.tabId,
+          );
+        }
+      }
+
+      if (!options?.forceTakeover && remoteRevision > expectedRevision) {
+        throw new SaveConflictError(
+          `Another browser tab saved a newer revision (${remoteRevision} > ${expectedRevision}).`,
+          remoteRevision,
+          expectedRevision,
+        );
+      }
+
+      if (options?.tabId) {
+        acquireWriterLease(options.tabId, Boolean(options.forceTakeover));
+      }
+
+      const nextRevision = Math.max(this.lastRevision, remoteRevision) + 1;
+      const serialized = serializeSaveEnvelope(state, nextRevision);
 
       let lsWritten = false;
       try {
-        const existingLs = localStorage.getItem(PRIMARY_KEY);
         const backupCandidate =
-          existingLs && parseSaveEnvelope(existingLs)
-            ? existingLs
+          lsPrimary && parseSaveEnvelope(lsPrimary)
+            ? lsPrimary
             : this.lastPrimaryRaw && parseSaveEnvelope(this.lastPrimaryRaw)
               ? this.lastPrimaryRaw
               : null;
@@ -591,6 +822,7 @@ export class BrowserSaveStorageAdapter implements SaveStorageAdapter {
 
       const idbWritten = await idbPut(PRIMARY_KEY, serialized);
       if (lsWritten || idbWritten) {
+        this.lastRevision = nextRevision;
         this.lastPrimaryRaw = serialized;
       } else {
         throw new Error('Local browser storage is unavailable or full.');
@@ -601,13 +833,27 @@ export class BrowserSaveStorageAdapter implements SaveStorageAdapter {
     return task;
   }
 
-  async clear(): Promise<void> {
+  async clear(options?: ClearSaveOptions): Promise<void> {
     const task = this.writeQueue.then(async () => {
+      const { idbPrimary, idbBackup, lsPrimary, lsBackup } = await this.readAllRaw();
+      const latest = selectBestSaveCandidate([
+        { source: 'idb_primary', isBackup: false, raw: idbPrimary },
+        { source: 'ls_primary', isBackup: false, raw: lsPrimary },
+        { source: 'idb_backup', isBackup: true, raw: idbBackup },
+        { source: 'ls_backup', isBackup: true, raw: lsBackup },
+      ]);
+      if (latest.futureSchemaDetected && !options?.forceClearFutureSchema) {
+        throw new FutureSchemaError(
+          'Refusing to clear save created by a newer version without explicit confirmation.',
+        );
+      }
+
       this.lastRevision = 0;
       this.lastPrimaryRaw = null;
       try {
         localStorage.removeItem(PRIMARY_KEY);
         localStorage.removeItem(BACKUP_KEY);
+        localStorage.removeItem(WRITER_LEASE_KEY);
       } catch {
         // Ignore
       }

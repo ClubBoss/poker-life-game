@@ -1,34 +1,47 @@
 import {
+  ArrowRight,
   BatteryCharging,
+  BedDouble,
   BookOpen,
   Brain,
   Briefcase,
   Clock,
+  DoorOpen,
   Flame,
+  LampDesk,
+  Monitor,
   Moon,
   Package,
   Plus,
   ShoppingBag,
   Smile,
   Spade,
+  Sparkles,
   Utensils,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useGameStore } from '../../application/store/gameStore';
 import {
   ACTIVITIES_CATALOG,
   EQUIPMENT_CATALOG,
+  NPC_CATALOG,
   VENUES_CATALOG,
 } from '../../content/catalogs/gameCatalog';
 import { t } from '../../content/locales/en';
 import { formatCashCents } from '../../core/economy/ledger';
-import { canStartActivity, getActiveChapterGoal } from '../../core/engine';
+import {
+  canStartActivity,
+  getActiveChapterGoal,
+  getActivityRequirementError,
+} from '../../core/engine';
 import {
   computeActivityYieldPreview,
   createActivitySnapshot,
 } from '../../core/progression/effects';
-import type { NeedId } from '../../core/types';
+import type { NeedId, RoomSlotId } from '../../core/types';
+import { gameBridge, type RoomHotspotId } from '../../game/bridge/gameBridge';
+import { NpcPortrait } from '../components/NpcPortrait';
 import { PhaserCanvasHost } from '../components/PhaserCanvasHost';
 
 function formatCountdown(ms: number): string {
@@ -37,6 +50,31 @@ function formatCountdown(ms: number): string {
   const s = sec % 60;
   return m > 0 ? `${m}m ${s.toString().padStart(2, '0')}s` : `${s}s`;
 }
+
+function summarizeItemEffect(itemId: string): string {
+  const def = EQUIPMENT_CATALOG[itemId];
+  if (!def) return 'Installed in room.';
+  const parts: string[] = [];
+  if (def.effect.studyXpBonusPct) parts.push(`+${def.effect.studyXpBonusPct}% Study XP`);
+  if (def.effect.pcFatigueReductionPct) parts.push(`-${def.effect.pcFatigueReductionPct}% PC strain`);
+  if (def.effect.sleepRecoveryBonusPct) parts.push(`+${def.effect.sleepRecoveryBonusPct}% Energy rest`);
+  if (def.effect.focusRecoveryBonusPct) parts.push(`+${def.effect.focusRecoveryBonusPct}% Focus rest`);
+  if (def.effect.extraTiltClear) parts.push(`-${def.effect.extraTiltClear} extra Tilt`);
+  return parts.length > 0 ? parts.join(' · ') : 'Starter tier — upgradeable in Room Shop.';
+}
+
+const HOTSPOT_ITEMS: {
+  id: RoomHotspotId;
+  label: string;
+  slot?: RoomSlotId;
+  Icon: typeof LampDesk;
+}[] = [
+  { id: 'desk', label: 'Desk', slot: 'desk', Icon: LampDesk },
+  { id: 'bed', label: 'Bed', slot: 'bed', Icon: BedDouble },
+  { id: 'computer', label: 'PC', slot: 'computer', Icon: Monitor },
+  { id: 'door', label: 'Door', Icon: DoorOpen },
+  { id: 'decor', label: 'Decor', slot: 'decor', Icon: Sparkles },
+];
 
 const NEED_META: {
   id: NeedId;
@@ -78,7 +116,7 @@ const NEED_META: {
     labelKey: 'need.tilt',
     color: '#D95F59',
     Icon: Flame,
-    help: 'Lower is better. High Tilt causes loose plays; rest or study calmly to cool off.',
+    help: 'Lower is better. High Tilt causes loose plays; rest or walk calmly to cool off.',
   },
 ];
 
@@ -98,6 +136,17 @@ export function HomeScreen() {
 
   const [actionFilter, setActionFilter] = useState<'all' | 'work' | 'study' | 'recover'>('all');
   const [inspectedNeed, setInspectedNeed] = useState<NeedId | null>(null);
+  const [activeHotspot, setActiveHotspot] = useState<RoomHotspotId | null>(null);
+
+  // Subscribe to direct taps inside the Phaser isometric room canvas
+  useEffect(() => {
+    return gameBridge.subscribeHotspotSelect((hotspot) => {
+      setActiveHotspot((prev) => (prev === hotspot ? null : hotspot));
+      if (hotspot === 'desk') setActionFilter('study');
+      if (hotspot === 'bed') setActionFilter('recover');
+      if (hotspot === 'door') setActionFilter('work');
+    });
+  }, []);
 
   const activeGoal = getActiveChapterGoal(state);
   const activeDeliveries = state.deliveries.filter(
@@ -137,6 +186,7 @@ export function HomeScreen() {
 
   const pendingComp =
     state.pendingCompetition && !state.pendingCompetition.settled ? state.pendingCompetition : null;
+  const isBusy = Boolean(state.activeActivity || pendingComp);
 
   const sceneStatusLine = pendingComp
     ? `${pendingComp.result.environment === 'live' ? 'At Live Club' : 'Online Table'} · ${
@@ -146,7 +196,7 @@ export function HomeScreen() {
       ? activeDef.category === 'work'
         ? `Out on Shift · ${activeDef.name}`
         : `${activeDef.name}`
-      : 'Smalltown Room · Ready';
+      : 'Smalltown Room · Tap furniture';
 
   const inspectedMeta = inspectedNeed
     ? NEED_META.find((m) => m.id === inspectedNeed) ?? null
@@ -154,6 +204,278 @@ export function HomeScreen() {
 
   const showRecentFeedback =
     lastCompletionFeedback && nowMs - lastCompletionFeedback.timestampMs < 14_000;
+
+  const handleHotspotTap = (id: RoomHotspotId) => {
+    setActiveHotspot((prev) => (prev === id ? null : id));
+    if (id === 'desk') setActionFilter('study');
+    if (id === 'bed') setActionFilter('recover');
+    if (id === 'door') setActionFilter('work');
+  };
+
+  const renderHotspotDrawer = () => {
+    if (!activeHotspot) return null;
+
+    if (activeHotspot === 'desk') {
+      const deskItem = EQUIPMENT_CATALOG[state.installedEquipment.desk];
+      const studyActs = Object.values(ACTIVITIES_CATALOG).filter((a) => a.category === 'study');
+      return (
+        <div
+          role="region"
+          aria-label="Desk study options"
+          className="rounded-xl bg-[#1E1A2B] border border-[#FFE8C8]/14 px-3.5 py-2.5 flex flex-col gap-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-[#F5EFE6]">
+                {deskItem?.name ?? 'Desk'} · Study Station
+              </div>
+              <div className="text-[11px] text-[#B5ABA0]">
+                {summarizeItemEffect(state.installedEquipment.desk)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveHotspot(null)}
+              aria-label="Close desk drawer"
+              className="text-[#9A9086] hover:text-[#F5EFE6] p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {studyActs.map((act) => {
+              const check = canStartActivity(state, act.id);
+              const reqErr = getActivityRequirementError(state, act.id);
+              const disabled = Boolean(reqErr) || (!isBusy && !check.allowed);
+              return (
+                <button
+                  key={act.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => (isBusy ? cmdQueueActivity(act.id) : cmdStartActivity(act.id))}
+                  title={reqErr ?? check.reason}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#2A253B] hover:bg-[#352F4A] disabled:opacity-45 text-xs font-medium text-[#F5EFE6] inline-flex items-center gap-1.5"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[#E8A449]" aria-hidden="true" />
+                  <span>{reqErr ? `${act.name} (Locked)` : isBusy ? `Queue ${act.name}` : act.name}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={openShop}
+              className="min-h-[38px] px-3 rounded-lg border border-[#FFE8C8]/14 text-xs text-[#E8A449] hover:bg-[#2A253B]"
+            >
+              Upgrade Desk
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeHotspot === 'bed') {
+      const bedItem = EQUIPMENT_CATALOG[state.installedEquipment.bed];
+      const recoverActs = Object.values(ACTIVITIES_CATALOG).filter(
+        (a) => a.category === 'rest' || a.category === 'eat',
+      );
+      return (
+        <div
+          role="region"
+          aria-label="Bed recovery options"
+          className="rounded-xl bg-[#1E1A2B] border border-[#FFE8C8]/14 px-3.5 py-2.5 flex flex-col gap-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-[#F5EFE6]">
+                {bedItem?.name ?? 'Bed'} · Rest & Reset
+              </div>
+              <div className="text-[11px] text-[#B5ABA0]">
+                {summarizeItemEffect(state.installedEquipment.bed)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveHotspot(null)}
+              aria-label="Close bed drawer"
+              className="text-[#9A9086] hover:text-[#F5EFE6] p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {recoverActs.map((act) => {
+              const check = canStartActivity(state, act.id);
+              return (
+                <button
+                  key={act.id}
+                  type="button"
+                  disabled={!isBusy && !check.allowed}
+                  onClick={() => (isBusy ? cmdQueueActivity(act.id) : cmdStartActivity(act.id))}
+                  title={check.reason}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#2A253B] hover:bg-[#352F4A] disabled:opacity-45 text-xs font-medium text-[#F5EFE6] inline-flex items-center gap-1.5"
+                >
+                  {act.category === 'rest' ? (
+                    <Moon className="w-3.5 h-3.5 text-[#7AB3E6]" aria-hidden="true" />
+                  ) : (
+                    <Utensils className="w-3.5 h-3.5 text-[#62BF94]" aria-hidden="true" />
+                  )}
+                  <span>
+                    {act.name}
+                    {act.costCents > 0 ? ` (${formatCashCents(act.costCents)})` : ' (Free)'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    if (activeHotspot === 'computer') {
+      const pcItem = EQUIPMENT_CATALOG[state.installedEquipment.computer];
+      return (
+        <div
+          role="region"
+          aria-label="Computer online options"
+          className="rounded-xl bg-[#1E1A2B] border border-[#FFE8C8]/14 px-3.5 py-2.5 flex flex-col gap-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-[#F5EFE6]">
+                {pcItem?.name ?? 'Computer'} · Online Tables & Study
+              </div>
+              <div className="text-[11px] text-[#B5ABA0]">
+                {summarizeItemEffect(state.installedEquipment.computer)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveHotspot(null)}
+              aria-label="Close computer drawer"
+              className="text-[#9A9086] hover:text-[#F5EFE6] p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('career')}
+              className="min-h-[38px] px-3 rounded-lg bg-[#E8A449] text-[#14131A] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Spade className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Browse Online Venues</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={openShop}
+              className="min-h-[38px] px-3 rounded-lg border border-[#FFE8C8]/14 text-xs text-[#F5EFE6] hover:bg-[#2A253B]"
+            >
+              Upgrade Rig
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeHotspot === 'door') {
+      const workActs = Object.values(ACTIVITIES_CATALOG).filter((a) => a.category === 'work');
+      return (
+        <div
+          role="region"
+          aria-label="Smalltown exit options"
+          className="rounded-xl bg-[#1E1A2B] border border-[#FFE8C8]/14 px-3.5 py-2.5 flex flex-col gap-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-[#F5EFE6]">
+                Exit to Smalltown · Work Shifts & Live Clubs
+              </div>
+              <div className="text-[11px] text-[#B5ABA0]">
+                Head out for honest wages or walk over to Corner Cafe Backroom.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveHotspot(null)}
+              aria-label="Close door drawer"
+              className="text-[#9A9086] hover:text-[#F5EFE6] p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {workActs.map((act) => {
+              const check = canStartActivity(state, act.id);
+              const reqErr = getActivityRequirementError(state, act.id);
+              const disabled = Boolean(reqErr) || (!isBusy && !check.allowed);
+              return (
+                <button
+                  key={act.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => (isBusy ? cmdQueueActivity(act.id) : cmdStartActivity(act.id))}
+                  title={reqErr ?? check.reason}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#2A253B] hover:bg-[#352F4A] disabled:opacity-45 text-xs font-medium text-[#F5EFE6] inline-flex items-center gap-1.5"
+                >
+                  <Briefcase className="w-3.5 h-3.5 text-[#62BF94]" aria-hidden="true" />
+                  <span>{reqErr ? `${act.name} (Locked)` : act.name}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setActiveTab('career')}
+              className="min-h-[38px] px-3 rounded-lg bg-[#E8A449] text-[#14131A] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <span>Live Poker Rooms</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // decor
+    const decorItem = EQUIPMENT_CATALOG[state.installedEquipment.decor];
+    return (
+      <div
+        role="region"
+        aria-label="Decor upgrade options"
+        className="rounded-xl bg-[#1E1A2B] border border-[#FFE8C8]/14 px-3.5 py-2.5 flex flex-col gap-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-bold text-[#F5EFE6]">
+              {decorItem?.name ?? 'Decor'} · Atmosphere & Focus
+            </div>
+            <div className="text-[11px] text-[#B5ABA0]">
+              {summarizeItemEffect(state.installedEquipment.decor)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveHotspot(null)}
+            aria-label="Close decor drawer"
+            className="text-[#9A9086] hover:text-[#F5EFE6] p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openShop}
+            className="min-h-[38px] px-3 rounded-lg bg-[#E8A449] text-[#14131A] text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Open Room Shop & Swap Gear</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-3 pb-24">
@@ -198,13 +520,40 @@ export function HomeScreen() {
         </section>
       )}
 
-      {/* Living Room Hero Frame + Attached Diegetic Status & Active Action HUD */}
+      {/* Living Room Hero Stage + Interactive Furniture Hotspots + Diegetic Status */}
       <section aria-label="Smalltown room scene" className="flex flex-col gap-2">
-        <div className="rounded-2xl overflow-hidden border border-[#FFE8C8]/14 bg-[#14121C] shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
+        <div className="rounded-2xl overflow-hidden border border-[#FFE8C8]/12 bg-[#14111D] shadow-[0_14px_36px_rgba(0,0,0,0.42)]">
           <PhaserCanvasHost mode="room" testId="home-room-canvas" className="rounded-none" />
 
-          {/* Integrated Room HUD Bar */}
-          <div className="px-3.5 py-2.5 bg-[#1B1825] border-t border-[#FFE8C8]/10 flex flex-col gap-2">
+          {/* Accessible Interactive Room Hotspot Bar (mirrors direct canvas taps) */}
+          <div
+            role="toolbar"
+            aria-label="Room furniture hotspots"
+            className="grid grid-cols-5 divide-x divide-[#FFE8C8]/8 bg-[#181523] border-t border-[#FFE8C8]/10"
+          >
+            {HOTSPOT_ITEMS.map(({ id, label, Icon }) => {
+              const active = activeHotspot === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleHotspotTap(id)}
+                  className={`min-h-[38px] px-1 py-1.5 flex items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-[#29233A] text-[#E8A449]'
+                      : 'text-[#B5ABA0] hover:text-[#F5EFE6] hover:bg-[#1F1B2C]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Integrated Room Activity & Status Bar */}
+          <div className="px-3.5 py-2.5 bg-[#1B1825] border-t border-[#FFE8C8]/8 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-[#F5EFE6] truncate">
@@ -245,7 +594,7 @@ export function HomeScreen() {
                   <button
                     type="button"
                     onClick={openShop}
-                    className="min-h-[38px] px-3 rounded-lg bg-[#262233] hover:bg-[#312C42] border border-[#E8A449]/30 text-[#E8A449] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                    className="min-h-[38px] px-3 rounded-lg bg-[#262233] hover:bg-[#312C42] text-[#E8A449] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                   >
                     <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{t('home.cta.shop')}</span>
@@ -254,7 +603,6 @@ export function HomeScreen() {
               </div>
             </div>
 
-            {/* Live Progress Bar Inside Room HUD When Activity Is Active */}
             {state.activeActivity && (
               <div className="h-1.5 w-full rounded-full bg-[#2A2638] overflow-hidden">
                 <div
@@ -266,9 +614,12 @@ export function HomeScreen() {
           </div>
         </div>
 
-        {/* Interactive 5-Need Condition Strip (Tap Any Need for Clear Explanation) */}
+        {/* Contextual Room Object Action Drawer */}
+        {renderHotspotDrawer()}
+
+        {/* Compact 5-Need Condition Strip */}
         <div className="flex flex-col gap-1.5">
-          <div className="grid grid-cols-5 gap-1.5" aria-label="Character condition">
+          <div className="grid grid-cols-5 gap-1" aria-label="Character condition">
             {NEED_META.map(({ id, labelKey, color, Icon }) => {
               const val = state.needs[id];
               const selected = inspectedNeed === id;
@@ -279,10 +630,10 @@ export function HomeScreen() {
                   onClick={() => setInspectedNeed(selected ? null : id)}
                   aria-expanded={selected}
                   aria-label={`${t(labelKey)} ${val} of 100`}
-                  className={`rounded-lg px-1.5 py-1.5 text-left transition-colors border ${
+                  className={`rounded-lg px-1.5 py-1.5 text-left transition-colors ${
                     selected
-                      ? 'bg-[#242031] border-[#E8A449]/50'
-                      : 'bg-[#191722] border-[#FFE8C8]/8 hover:border-[#FFE8C8]/20'
+                      ? 'bg-[#262135] ring-1 ring-[#E8A449]/50'
+                      : 'bg-[#191723] hover:bg-[#201D2C]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-0.5 text-[10.5px]">
@@ -301,7 +652,7 @@ export function HomeScreen() {
             })}
           </div>
           {inspectedMeta && (
-            <div className="px-3 py-2 rounded-lg bg-[#1E1B29] border border-[#FFE8C8]/12 text-xs text-[#C7BDB2] flex items-center justify-between gap-2">
+            <div className="px-3 py-2 rounded-lg bg-[#1E1B29] text-xs text-[#C7BDB2] flex items-center justify-between gap-2">
               <span>
                 <strong className="text-[#F5EFE6]">{t(inspectedMeta.labelKey)}:</strong>{' '}
                 {inspectedMeta.help}
@@ -319,15 +670,18 @@ export function HomeScreen() {
         </div>
       </section>
 
-      {/* Mentor Welcome (Compact, Dismissible, Below Room Centerpiece) */}
+      {/* Mentor Welcome (Compact, Dismissible, with Sal's Pixel Portrait) */}
       {!state.story.mentorIntroSeen ? (
         <section
           aria-label="Mentor introduction"
-          className="rounded-xl bg-[#211D2D] border border-[#E8A449]/35 px-3.5 py-3 flex flex-col gap-2"
+          className="rounded-xl bg-[#211D2D] border border-[#E8A449]/30 px-3.5 py-3 flex flex-col gap-2"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#E8A449]">{t('mentor.name')}</span>
-            <span className="text-[11px] text-[#9A9086]">Mentor Note</span>
+          <div className="flex items-center gap-2.5">
+            {NPC_CATALOG.npc_sal && <NpcPortrait npc={NPC_CATALOG.npc_sal} size="md" />}
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[#E8A449]">{t('mentor.name')}</div>
+              <div className="text-[11px] text-[#9A9086]">Smalltown Mentor · Optional Guidance</div>
+            </div>
           </div>
           <p className="text-xs text-[#F5EFE6] leading-relaxed">{t('mentor.intro.1')}</p>
           <p className="text-xs text-[#B5ABA0] leading-relaxed">{t('mentor.intro.2')}</p>
@@ -343,7 +697,7 @@ export function HomeScreen() {
         activeGoal && (
           <section
             aria-label="Current chapter objective"
-            className="rounded-xl bg-[#1B1925] border border-[#FFE8C8]/10 px-3.5 py-2.5 flex items-center justify-between gap-3"
+            className="rounded-xl bg-[#1A1824] px-3.5 py-2.5 flex items-center justify-between gap-3 border-l-2 border-[#E8A449]"
           >
             <div className="min-w-0">
               <div className="text-[11px] text-[#E8A449] font-semibold">
@@ -361,11 +715,11 @@ export function HomeScreen() {
         )
       )}
 
-      {/* Concrete Completion Reward Summary (Work / Study / Recovery Feedback) */}
+      {/* Concrete Completion Reward Summary */}
       {showRecentFeedback && lastCompletionFeedback && (
         <div
           aria-label="Recent completion reward"
-          className="rounded-xl bg-[#1B2622] border border-[#4EA87E]/35 px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+          className="rounded-xl bg-[#1B2622] px-3.5 py-2 flex items-center justify-between gap-2 text-xs border-l-2 border-[#4EA87E]"
         >
           <span className="text-[#F5EFE6] font-medium truncate">
             Finished {lastCompletionFeedback.activityName}
@@ -379,11 +733,11 @@ export function HomeScreen() {
         </div>
       )}
 
-      {/* Compact Active Queue & Active Deliveries Strips */}
+      {/* Active Queue Strip */}
       {state.activityQueue.length > 0 && (
         <section
           aria-label="Planned activity queue"
-          className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-2.5 flex flex-col gap-1.5"
+          className="rounded-xl bg-[#1A1824] px-3.5 py-2.5 flex flex-col gap-1.5"
         >
           <div className="flex items-center justify-between text-[11px] text-[#9A9086]">
             <span>Up Next ({state.activityQueue.length}/3)</span>
@@ -410,10 +764,11 @@ export function HomeScreen() {
         </section>
       )}
 
+      {/* Active Deliveries Strip */}
       {activeDeliveries.length > 0 && (
         <section
           aria-label="Active equipment deliveries"
-          className="rounded-xl bg-[#1B1C29] border border-[#5B9BD5]/35 px-3.5 py-2.5 flex flex-col gap-2"
+          className="rounded-xl bg-[#1B1D2B] border-l-2 border-[#5B9BD5] px-3.5 py-2.5 flex flex-col gap-2"
         >
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7AB3E6]">
             <Package className="w-3.5 h-3.5" aria-hidden="true" />
@@ -426,7 +781,7 @@ export function HomeScreen() {
             return (
               <div
                 key={del.orderId}
-                className="flex items-center justify-between gap-2 border-t border-[#FFE8C8]/10 pt-2 first:border-t-0 first:pt-0"
+                className="flex items-center justify-between gap-2 border-t border-[#FFE8C8]/8 pt-2 first:border-t-0 first:pt-0"
               >
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-[#F5EFE6] truncate">
@@ -456,7 +811,7 @@ export function HomeScreen() {
       <section aria-label="Daily actions" className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-[#F5EFE6]">{t('home.section.actions')}</h2>
-          <div className="flex items-center gap-0.5 bg-[#181622] p-0.5 rounded-lg border border-[#FFE8C8]/10">
+          <div className="flex items-center gap-0.5 bg-[#181622] p-0.5 rounded-lg">
             {(
               [
                 ['all', 'All'],
@@ -481,10 +836,11 @@ export function HomeScreen() {
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[#1A1824] border border-[#FFE8C8]/10 divide-y divide-[#FFE8C8]/8 overflow-hidden">
+        <div className="rounded-2xl bg-[#1A1824] divide-y divide-[#FFE8C8]/8 overflow-hidden">
           {allActivities.map((act) => {
             const preview = computeActivityYieldPreview(act.id, liveSnapshot);
             const startCheck = canStartActivity(state, act.id);
+            const reqErr = getActivityRequirementError(state, act.id);
             const Icon =
               act.category === 'work'
                 ? Briefcase
@@ -494,12 +850,12 @@ export function HomeScreen() {
                     ? Moon
                     : Utensils;
 
-            const isBusy = Boolean(state.activeActivity || pendingComp);
-
             return (
               <div
                 key={act.id}
-                className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                className={`px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                  reqErr ? 'opacity-75' : ''
+                }`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
@@ -541,13 +897,28 @@ export function HomeScreen() {
                     )}
                   </div>
 
-                  {!isBusy && !startCheck.allowed && startCheck.reason && (
-                    <div className="text-[11px] text-[#E37A74] mt-0.5">{startCheck.reason}</div>
+                  {reqErr ? (
+                    <div className="text-[11px] text-[#E8A449] mt-0.5">{reqErr}</div>
+                  ) : (
+                    !isBusy &&
+                    !startCheck.allowed &&
+                    startCheck.reason && (
+                      <div className="text-[11px] text-[#E37A74] mt-0.5">{startCheck.reason}</div>
+                    )
                   )}
                 </div>
 
                 <div className="shrink-0">
-                  {!isBusy ? (
+                  {reqErr ? (
+                    <button
+                      type="button"
+                      disabled
+                      title={reqErr}
+                      className="min-h-[44px] px-3 rounded-lg bg-[#232030] text-[#78706A] text-xs font-semibold cursor-not-allowed whitespace-nowrap"
+                    >
+                      Locked
+                    </button>
+                  ) : !isBusy ? (
                     <button
                       type="button"
                       disabled={!startCheck.allowed}

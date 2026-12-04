@@ -38,6 +38,9 @@ export interface ActivityDef {
   usesComputer: boolean;
   usesBed: boolean;
   isZeroCashSafe: boolean;
+  requiredCareerLevel?: number;
+  requiredSkill?: { skillId: SkillId; level: number };
+  unlockHint?: string;
 }
 
 export interface EquipmentItemDef {
@@ -95,6 +98,8 @@ export interface NpcProfileDef {
   baseAggression: number; // 0..1
   baseTightness: number; // 0..1
   baseAdaptability: number; // 0..1
+  observedTendency: string;
+  rivalIntro: string;
 }
 
 export interface VenueDef {
@@ -249,6 +254,27 @@ export const ACTIVITIES_CATALOG: Record<string, ActivityDef> = {
     usesBed: false,
     isZeroCashSafe: true,
   },
+  work_night_ledger: {
+    id: 'work_night_ledger',
+    name: 'Night Bookkeeping Shift',
+    shortDesc: 'Audit ledgers for Harbor Supply Co. High pay, builds session discipline.',
+    category: 'work',
+    durationSec: 26,
+    discreteUnits: 5,
+    costCents: 0,
+    minEnergy: 18,
+    baseWageCents: 4800, // $48.00
+    baseCareerXp: 24,
+    skillId: 'bankroll_discipline',
+    baseSkillXp: 24,
+    reputationGain: 2,
+    needsDeltaTotal: { energy: -24, hunger: -14, mood: -2, focus: -12, tilt: -8 },
+    usesComputer: false,
+    usesBed: false,
+    isZeroCashSafe: true,
+    requiredSkill: { skillId: 'study_craft', level: 2 },
+    unlockHint: 'Reach Study Craft Lv 2 to unlock Night Bookkeeping.',
+  },
   study_fundamentals: {
     id: 'study_fundamentals',
     name: 'Review Hand Ranges',
@@ -287,6 +313,67 @@ export const ACTIVITIES_CATALOG: Record<string, ActivityDef> = {
     usesBed: false,
     isZeroCashSafe: true,
   },
+  study_pot_odds: {
+    id: 'study_pot_odds',
+    name: 'Pot Odds & Stack Sizing',
+    shortDesc: 'Drill SPR math and bankroll limits to stay calm under variance.',
+    category: 'study',
+    durationSec: 18,
+    discreteUnits: 3,
+    costCents: 0,
+    minEnergy: 10,
+    baseWageCents: 0,
+    baseCareerXp: 26,
+    skillId: 'bankroll_discipline',
+    baseSkillXp: 34,
+    reputationGain: 0,
+    needsDeltaTotal: { energy: -12, hunger: -6, mood: 0, focus: -11, tilt: -8 },
+    usesComputer: true,
+    usesBed: false,
+    isZeroCashSafe: true,
+  },
+  study_pressure_drills: {
+    id: 'study_pressure_drills',
+    name: 'Aggression & Bluff Spots',
+    shortDesc: 'Map semi-bluff turn barrels and continuation-bet pressure lines.',
+    category: 'study',
+    durationSec: 20,
+    discreteUnits: 4,
+    costCents: 0,
+    minEnergy: 12,
+    baseWageCents: 0,
+    baseCareerXp: 32,
+    skillId: 'pressure_play',
+    baseSkillXp: 38,
+    reputationGain: 1,
+    needsDeltaTotal: { energy: -15, hunger: -8, mood: 2, focus: -15, tilt: -2 },
+    usesComputer: true,
+    usesBed: false,
+    isZeroCashSafe: true,
+    requiredSkill: { skillId: 'study_craft', level: 2 },
+    unlockHint: 'Reach Study Craft Lv 2 to drill advanced pressure lines.',
+  },
+  study_live_etiquette: {
+    id: 'study_live_etiquette',
+    name: 'Live Table Composure',
+    shortDesc: 'Practice breathing cadence, chip handling, and reading live regulars.',
+    category: 'study',
+    durationSec: 18,
+    discreteUnits: 3,
+    costCents: 0,
+    minEnergy: 8,
+    baseWageCents: 0,
+    baseCareerXp: 28,
+    skillId: 'live_presence',
+    baseSkillXp: 34,
+    reputationGain: 1,
+    needsDeltaTotal: { energy: -10, hunger: -6, mood: 4, focus: -8, tilt: -12 },
+    usesComputer: false,
+    usesBed: false,
+    isZeroCashSafe: true,
+    requiredCareerLevel: 2,
+    unlockHint: 'Reach Career Lv 2 to practice Live Table Composure.',
+  },
   rest_power_nap: {
     id: 'rest_power_nap',
     name: 'Rest on Bed',
@@ -303,6 +390,24 @@ export const ACTIVITIES_CATALOG: Record<string, ActivityDef> = {
     needsDeltaTotal: { energy: 36, hunger: -4, mood: 10, focus: 24, tilt: -24 },
     usesComputer: false,
     usesBed: true,
+    isZeroCashSafe: true,
+  },
+  rest_twilight_walk: {
+    id: 'rest_twilight_walk',
+    name: 'Twilight Block Walk',
+    shortDesc: 'Free fresh-air walk around Smalltown. Rapidly clears Tilt and lifts Mood.',
+    category: 'rest',
+    durationSec: 10,
+    discreteUnits: 2,
+    costCents: 0,
+    minEnergy: 0,
+    baseWageCents: 0,
+    baseCareerXp: 4,
+    baseSkillXp: 0,
+    reputationGain: 0,
+    needsDeltaTotal: { energy: 10, hunger: -4, mood: 16, focus: 16, tilt: -28 },
+    usesComputer: false,
+    usesBed: false,
     isZeroCashSafe: true,
   },
   eat_home_meal: {
@@ -337,6 +442,24 @@ export const ACTIVITIES_CATALOG: Record<string, ActivityDef> = {
     baseSkillXp: 0,
     reputationGain: 1,
     needsDeltaTotal: { energy: 14, hunger: 55, mood: 18, focus: 18, tilt: -12 },
+    usesComputer: false,
+    usesBed: false,
+    isZeroCashSafe: false,
+  },
+  eat_balanced_bento: {
+    id: 'eat_balanced_bento',
+    name: 'Harbor Market Bento',
+    shortDesc: 'Fresh protein & tea set. Restores Fullness, Focus, and clears heavy Tilt.',
+    category: 'eat',
+    durationSec: 12,
+    discreteUnits: 2,
+    costCents: 1400, // $14.00
+    minEnergy: 0,
+    baseWageCents: 0,
+    baseCareerXp: 6,
+    baseSkillXp: 0,
+    reputationGain: 1,
+    needsDeltaTotal: { energy: 22, hunger: 72, mood: 24, focus: 26, tilt: -18 },
     usesComputer: false,
     usesBed: false,
     isZeroCashSafe: false,
@@ -487,6 +610,78 @@ export const EQUIPMENT_CATALOG: Record<string, EquipmentItemDef> = {
     effect: { focusRecoveryBonusPct: 25, extraTiltClear: 6 },
     spriteVariant: 'decor_t2',
   },
+
+  // Tier 3 Smalltown Career Upgrades (mid-chapter progression goals)
+  chair_velvet_pro: {
+    id: 'chair_velvet_pro',
+    name: 'Executive Lounge Chair',
+    slot: 'chair',
+    tier: 3,
+    styleTag: 'Club Edition',
+    priceCents: 10500, // $105.00
+    deliveryDurationSec: 20,
+    dispatchDelaySec: 5,
+    description: 'Deep lumbar support built for back-to-back study blocks and 6-max sessions.',
+    isCosmeticOnly: false,
+    effect: { pcFatigueReductionPct: 32, extraTiltClear: 5 },
+    spriteVariant: 'chair_t2',
+  },
+  desk_studio_oak: {
+    id: 'desk_studio_oak',
+    name: 'Master Strategist Desk',
+    slot: 'desk',
+    tier: 3,
+    styleTag: 'Studio Oak',
+    priceCents: 12000, // $120.00
+    deliveryDurationSec: 22,
+    dispatchDelaySec: 6,
+    description: 'Wide oak workstation with range charts and warm desk lamp.',
+    isCosmeticOnly: false,
+    effect: { studyXpBonusPct: 24, pcFatigueReductionPct: 8 },
+    spriteVariant: 'desk_t2',
+  },
+  decor_trophy_stand: {
+    id: 'decor_trophy_stand',
+    name: 'Walnut Chip Cabinet & Lantern',
+    slot: 'decor',
+    tier: 3,
+    styleTag: 'Harbor Craft',
+    priceCents: 13500, // $135.00
+    deliveryDurationSec: 22,
+    dispatchDelaySec: 6,
+    description: 'Handcrafted poker-chip showcase with brass lantern that steadies Focus and study flow.',
+    isCosmeticOnly: false,
+    effect: { focusRecoveryBonusPct: 35, extraTiltClear: 12, studyXpBonusPct: 8 },
+    spriteVariant: 'decor_t3',
+  },
+  bed_linen_loft: {
+    id: 'bed_linen_loft',
+    name: 'Heirloom Linen Daybed',
+    slot: 'bed',
+    tier: 3,
+    styleTag: 'Harbor Linen',
+    priceCents: 14500, // $145.00
+    deliveryDurationSec: 24,
+    dispatchDelaySec: 6,
+    description: 'Plush hotel-grade bedding for fast Energy recovery and deep Tilt reset.',
+    isCosmeticOnly: false,
+    effect: { sleepRecoveryBonusPct: 38, focusRecoveryBonusPct: 12, extraTiltClear: 12 },
+    spriteVariant: 'bed_t3',
+  },
+  pc_solver_station: {
+    id: 'pc_solver_station',
+    name: 'Range Analyzer Dual-Rig',
+    slot: 'computer',
+    tier: 3,
+    styleTag: 'Pro Studio',
+    priceCents: 16500, // $165.00
+    deliveryDurationSec: 26,
+    dispatchDelaySec: 6,
+    description: 'Tuned twin-monitor setup for fast hand-log drills and smooth online play.',
+    isCosmeticOnly: false,
+    effect: { studyXpBonusPct: 30, pcFatigueReductionPct: 18 },
+    spriteVariant: 'pc_t2',
+  },
 };
 
 export const TECHNIQUES_CATALOG: Record<string, TechniqueDef> = {
@@ -567,6 +762,8 @@ export const NPC_CATALOG: Record<string, NpcProfileDef> = {
     baseAggression: 0.72,
     baseTightness: 0.38,
     baseAdaptability: 0.35,
+    observedTendency: 'Fires frequent flop continuation bets and semi-bluffs missed draws.',
+    rivalIntro: '"Check to me twice and the pot is already mine."',
   },
   npc_arthur: {
     id: 'npc_arthur',
@@ -582,6 +779,8 @@ export const NPC_CATALOG: Record<string, NpcProfileDef> = {
     baseAggression: 0.32,
     baseTightness: 0.72,
     baseAdaptability: 0.4,
+    observedTendency: 'Folds weak one-pair hands early, then check-raises two pair or better.',
+    rivalIntro: '"Patience pays more rent in Smalltown than hero calls ever did."',
   },
   npc_diego: {
     id: 'npc_diego',
@@ -597,6 +796,8 @@ export const NPC_CATALOG: Record<string, NpcProfileDef> = {
     baseAggression: 0.48,
     baseTightness: 0.52,
     baseAdaptability: 0.78,
+    observedTendency: 'Tracks repeated check-fold patterns and widens value bets after hand 3.',
+    rivalIntro: '"Every player tells a story by the fourth orbit. I just read carefully."',
   },
   npc_nina: {
     id: 'npc_nina',
@@ -612,6 +813,8 @@ export const NPC_CATALOG: Record<string, NpcProfileDef> = {
     baseAggression: 0.64,
     baseTightness: 0.46,
     baseAdaptability: 0.58,
+    observedTendency: 'Applies preflop initiative and sizes up thin river value against passive callers.',
+    rivalIntro: '"Keep the tempo fast and most tables hand you the wheel."',
   },
   npc_frank: {
     id: 'npc_frank',
@@ -627,6 +830,8 @@ export const NPC_CATALOG: Record<string, NpcProfileDef> = {
     baseAggression: 0.36,
     baseTightness: 0.65,
     baseAdaptability: 0.32,
+    observedTendency: 'Plays tight preflop ranges and rarely bluffs the river without equity.',
+    rivalIntro: '"Show me a clean hand and I will pay it off. Otherwise I am folding."',
   },
   npc_sal: {
     id: 'npc_sal',
@@ -642,6 +847,25 @@ export const NPC_CATALOG: Record<string, NpcProfileDef> = {
     baseAggression: 0.5,
     baseTightness: 0.55,
     baseAdaptability: 0.65,
+    observedTendency: 'Balances disciplined folds with sharp adjustments once he spots a habit.',
+    rivalIntro: '"Protect your living reserve first; the cards will still be here tomorrow."',
+  },
+  npc_clara: {
+    id: 'npc_clara',
+    name: 'Clara Lin',
+    nickname: 'Bookshop',
+    school: 'adaptive',
+    avatarColor: '#6D83B8',
+    accentColor: '#B6C5EB',
+    bio: 'Runs Smalltown Secondhand Books and hosts quiet heads-up games after closing time. Remembers Sal’s old Harbor Open crew.',
+    attributes: { intelligence: 3, perception: 2, composure: 3, stamina: 2, charisma: 2 },
+    equippedTechniqueIds: ['pattern_recognition', 'trap_line'],
+    reputationTier: 2,
+    baseAggression: 0.44,
+    baseTightness: 0.58,
+    baseAdaptability: 0.72,
+    observedTendency: 'Slow-plays strong made hands after testing whether you over-bet turns.',
+    rivalIntro: '"Sal sent you? Good — sit down and show me if you actually study your logs."',
   },
 };
 
@@ -760,6 +984,25 @@ export const VENUES_CATALOG: Record<string, VenueDef> = {
     description: 'The weekly six-handed live club game where Smalltown rumors start.',
     environmentNote: 'Live 6-Max: Requires 2 Reputation. Higher local standing on completion.',
   },
+  live_bookshop_hu: {
+    id: 'live_bookshop_hu',
+    name: 'After-Hours Bookshop (HU)',
+    environment: 'live',
+    format: 'hu',
+    accountingType: 'cash',
+    smallBlindChips: 1,
+    bigBlindChips: 2,
+    chipValueCents: 100,
+    minBudgetCents: 2500,
+    maxBudgetCents: 8000,
+    handsCount: 10,
+    sessionDurationSec: 16,
+    rakeBps: 0,
+    npcIds: ['npc_clara'],
+    requiredReputation: 1,
+    description: 'Late-evening live heads-up match with Clara "Bookshop" Lin. Sharp Adaptive traps.',
+    environmentNote: 'Live HU: Requires 1 Reputation. Great test for Pressure vs Adaptive reads.',
+  },
 };
 
 export const CHAPTER_1_GOALS: ChapterGoalDef[] = [
@@ -798,6 +1041,24 @@ export const CHAPTER_1_GOALS: ChapterGoalDef[] = [
     rewardReputation: 2,
     rewardAttributePoints: 1,
     mentorQuote: 'You survived the table and kept the log. Now let us see who else from my old team is hiding in this town.',
+  },
+  {
+    id: 'goal_study_craft_2',
+    title: 'Build Study Craft Level 2',
+    description: 'Reach Study Craft Lv 2 through desk study to unlock Night Bookkeeping and Aggression Drills.',
+    rewardCareerXp: 40,
+    rewardReputation: 1,
+    rewardAttributePoints: 1,
+    mentorQuote: 'Now your notes work for you. Harbor Supply is looking for an evening bookkeeper if you want steadier pay.',
+  },
+  {
+    id: 'goal_smalltown_regular',
+    title: 'Take a Seat for Real Stakes',
+    description: 'Complete 1 Smalltown Cash poker session (Online or Live, win or lose) to earn respect around town.',
+    rewardCareerXp: 65,
+    rewardReputation: 2,
+    rewardAttributePoints: 1,
+    mentorQuote: 'Clara at the Bookshop asked about you. Keep sharpening your build — Harbor City will be waiting when Chapter 2 opens.',
   },
 ];
 

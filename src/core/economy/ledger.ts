@@ -3,11 +3,20 @@ import type { EconomyState, LedgerEntry } from '../types';
 export type PurchaseCategory = 'essential' | 'discretionary';
 
 export function isValidInt(value: number): boolean {
-  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value);
+  return typeof value === 'number' && Number.isSafeInteger(value);
 }
 
 export function isValidNonNegativeInt(value: number): boolean {
   return isValidInt(value) && value >= 0;
+}
+
+export function isValidEconomyState(economy: EconomyState): boolean {
+  return (
+    Boolean(economy) &&
+    isValidNonNegativeInt(economy.cashCents) &&
+    isValidNonNegativeInt(economy.committedCents) &&
+    isValidNonNegativeInt(economy.protectedLivingCents)
+  );
 }
 
 export function formatCashCents(cents: number): string {
@@ -34,11 +43,8 @@ export function getFreeCashCents(economy: EconomyState): number {
  * Invariant: maxSessionBudget = max(0, freeCash - protectedExpenses).
  */
 export function getMaxSessionBudgetCents(economy: EconomyState): number {
-  const free = getFreeCashCents(economy);
-  const protectedCents = isValidNonNegativeInt(economy.protectedLivingCents)
-    ? economy.protectedLivingCents
-    : 0;
-  return Math.max(0, free - protectedCents);
+  if (!isValidEconomyState(economy)) return 0;
+  return Math.max(0, economy.cashCents - economy.protectedLivingCents);
 }
 
 export function getDiscretionaryCashCents(economy: EconomyState): number {
@@ -58,8 +64,8 @@ export function canAffordOrdinaryPurchase(
   if (!isValidNonNegativeInt(priceCents)) {
     return { allowed: false, reason: 'Invalid amount.' };
   }
-  if (!isValidNonNegativeInt(economy.cashCents)) {
-    return { allowed: false, reason: 'Invalid Cash balance.' };
+  if (!isValidEconomyState(economy)) {
+    return { allowed: false, reason: 'Invalid Cash ledger state.' };
   }
   if (economy.cashCents < priceCents) {
     return { allowed: false, reason: 'Not enough Cash available.' };
@@ -82,7 +88,15 @@ export function canStartCashSessionBudget(
   minBudgetCents: number,
   maxBudgetCents: number,
 ): { allowed: boolean; maxAllowedCents: number; leftAtHomeCents: number; reason?: string } {
-  const freeCash = getFreeCashCents(economy);
+  if (!isValidEconomyState(economy)) {
+    return {
+      allowed: false,
+      maxAllowedCents: 0,
+      leftAtHomeCents: 0,
+      reason: 'Invalid Cash ledger state.',
+    };
+  }
+  const freeCash = economy.cashCents;
   if (
     !isValidNonNegativeInt(selectedBudgetCents) ||
     !isValidNonNegativeInt(minBudgetCents) ||
@@ -134,7 +148,8 @@ export function canStartCashSessionBudget(
 
 /**
  * Idempotent integer-cent ledger mutation.
- * Rejects non-finite/non-integer amounts, negative Cash, committed underflow, and duplicate tx IDs.
+ * Rejects non-safe-integer amounts, overflow beyond MAX_SAFE_INTEGER, negative Cash,
+ * committed underflow, invalid economy fields, and duplicate tx IDs.
  */
 export function applyLedgerTransaction(
   economy: EconomyState,
@@ -158,22 +173,28 @@ export function applyLedgerTransaction(
     return { economy, applied: false, error: 'Invalid transaction timestamp.' };
   }
   if (!isValidInt(params.deltaCents)) {
-    return { economy, applied: false, error: 'Ledger delta must be finite integer cents.' };
+    return { economy, applied: false, error: 'Ledger delta must be a safe integer in cents.' };
   }
   const committedDelta = params.committedDeltaCents ?? 0;
   if (!isValidInt(committedDelta)) {
-    return { economy, applied: false, error: 'Committed delta must be finite integer cents.' };
+    return { economy, applied: false, error: 'Committed delta must be a safe integer in cents.' };
   }
-  if (!isValidNonNegativeInt(economy.cashCents) || !isValidNonNegativeInt(economy.committedCents)) {
+  if (!isValidEconomyState(economy)) {
     return { economy, applied: false, error: 'Economy state is invalid.' };
   }
 
   const nextCash = economy.cashCents + params.deltaCents;
+  if (!Number.isSafeInteger(nextCash)) {
+    return { economy, applied: false, error: 'Cash balance overflow rejected.' };
+  }
   if (nextCash < 0) {
     return { economy, applied: false, error: 'Insufficient Cash; balance cannot go negative.' };
   }
 
   const nextCommitted = economy.committedCents + committedDelta;
+  if (!Number.isSafeInteger(nextCommitted)) {
+    return { economy, applied: false, error: 'Committed balance overflow rejected.' };
+  }
   if (nextCommitted < 0) {
     return { economy, applied: false, error: 'Committed balance underflow rejected.' };
   }

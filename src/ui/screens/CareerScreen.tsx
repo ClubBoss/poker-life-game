@@ -148,25 +148,36 @@ export function CareerScreen() {
       </div>
 
       {/* Environment Context Explanation */}
-      <div className="px-3.5 py-2.5 rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 text-xs text-[#B5ABA0] leading-relaxed">
-        {envFilter === 'online' && (
-          <>
-            <strong className="text-[#F5EFE6]">{t('career.online.title')}:</strong>{' '}
-            {t('career.online.desc')}
-          </>
-        )}
+      <div className="px-3.5 py-2.5 rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 text-xs text-[#B5ABA0] leading-relaxed flex items-center gap-3">
         {envFilter === 'live' && (
-          <>
-            <strong className="text-[#F5EFE6]">{t('career.live.title')}:</strong>{' '}
-            {t('career.live.desc')}
-          </>
+          <img
+            src="/assets/sprites/vignette_live_club.png"
+            alt="Smalltown live poker room"
+            width={72}
+            height={54}
+            className="w-[72px] h-[54px] rounded-lg object-cover border border-[#E8A449]/35 shrink-0 pixelated"
+          />
         )}
-        {envFilter === 'practice' && (
-          <>
-            <strong className="text-[#F5EFE6]">{t('career.practice.title')}:</strong>{' '}
-            {t('career.practice.desc')}
-          </>
-        )}
+        <div className="min-w-0">
+          {envFilter === 'online' && (
+            <>
+              <strong className="text-[#F5EFE6]">{t('career.online.title')}:</strong>{' '}
+              {t('career.online.desc')}
+            </>
+          )}
+          {envFilter === 'live' && (
+            <>
+              <strong className="text-[#F5EFE6]">{t('career.live.title')}:</strong>{' '}
+              {t('career.live.desc')}
+            </>
+          )}
+          {envFilter === 'practice' && (
+            <>
+              <strong className="text-[#F5EFE6]">{t('career.practice.title')}:</strong>{' '}
+              {t('career.practice.desc')}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Venue Cards */}

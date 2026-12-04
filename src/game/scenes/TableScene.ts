@@ -215,6 +215,11 @@ export class TableScene extends Phaser.Scene {
   }
 
   private renderTable(vm: TableViewModel): void {
+    if (!this.sys || !this.layerGroup?.scene) {
+      this.unsubscribe?.();
+      this.unsubscribe = undefined;
+      return;
+    }
     this.drawEmptyTable(vm.environment);
     this.drawPotPlaque(vm.potChips);
 

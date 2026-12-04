@@ -1,5 +1,7 @@
 import type { ActivityCategory, Card, RoomSlotId, SchoolId } from '../../core/types';
 
+export type RoomHotspotId = 'desk' | 'bed' | 'computer' | 'door' | 'decor';
+
 export interface RoomViewModel {
   installedEquipment: Record<RoomSlotId, string>;
   activeCategory: ActivityCategory | 'idle';
@@ -48,12 +50,13 @@ type Listener<T> = (payload: T) => void;
 export class GameBridge {
   private roomListeners = new Set<Listener<RoomViewModel>>();
   private tableListeners = new Set<Listener<TableViewModel>>();
+  private hotspotListeners = new Set<Listener<RoomHotspotId>>();
   private latestRoom: RoomViewModel | null = null;
   private latestTable: TableViewModel | null = null;
 
   publishRoom(vm: RoomViewModel): void {
     this.latestRoom = vm;
-    for (const fn of this.roomListeners) {
+    for (const fn of [...this.roomListeners]) {
       fn(vm);
     }
   }
@@ -68,7 +71,7 @@ export class GameBridge {
 
   publishTable(vm: TableViewModel): void {
     this.latestTable = vm;
-    for (const fn of this.tableListeners) {
+    for (const fn of [...this.tableListeners]) {
       fn(vm);
     }
   }
@@ -78,6 +81,19 @@ export class GameBridge {
     if (this.latestTable) fn(this.latestTable);
     return () => {
       this.tableListeners.delete(fn);
+    };
+  }
+
+  publishHotspotSelect(hotspot: RoomHotspotId): void {
+    for (const fn of [...this.hotspotListeners]) {
+      fn(hotspot);
+    }
+  }
+
+  subscribeHotspotSelect(fn: Listener<RoomHotspotId>): () => void {
+    this.hotspotListeners.add(fn);
+    return () => {
+      this.hotspotListeners.delete(fn);
     };
   }
 }

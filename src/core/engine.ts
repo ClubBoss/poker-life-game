@@ -5,6 +5,7 @@ import {
   MAX_ACTIVITY_QUEUE_LENGTH,
   MAX_OFFLINE_ELAPSED_MS,
   PROTECTED_LIVING_EXPENSES_CENTS,
+  SKILL_DEFS,
   STARTING_BACKGROUNDS,
   TECHNIQUES_CATALOG,
   VENUES_CATALOG,
@@ -155,6 +156,10 @@ export function isGoalAchieved(state: GameState, goalId: string): boolean {
       return state.ownedItemIds.some((id) => (EQUIPMENT_CATALOG[id]?.tier ?? 1) >= 2);
     case 'goal_first_match':
       return state.story.completedSessionsCount >= 1;
+    case 'goal_study_craft_2':
+      return (state.skills.study_craft?.level ?? 1) >= 2;
+    case 'goal_smalltown_regular':
+      return state.matchHistory.some((m) => m.accountingType === 'cash');
     default:
       return false;
   }
@@ -204,15 +209,20 @@ function awardDiscreteUnitsForActivity(
   }
 
   const fullPreview = computeActivityYieldPreview(activity.activityId, activity.snapshot);
-  const ratio = unitsToAward / activity.totalUnits;
-  const wageCents = Math.round(fullPreview.wageCents * ratio);
-  const careerXpGain = Math.round(fullPreview.careerXp * ratio);
-  const skillXpGain = Math.round(fullPreview.skillXp * ratio);
+  const prevUnits = activity.awardedUnits;
+  const nextUnits = prevUnits + unitsToAward;
+  const cumulativeDelta = (total: number): number =>
+    Math.round((total * nextUnits) / activity.totalUnits) -
+    Math.round((total * prevUnits) / activity.totalUnits);
+
+  const wageCents = cumulativeDelta(fullPreview.wageCents);
+  const careerXpGain = cumulativeDelta(fullPreview.careerXp);
+  const skillXpGain = cumulativeDelta(fullPreview.skillXp);
 
   let nextEconomy = state.economy;
   let actualCashEarned = 0;
   if (wageCents > 0) {
-    const txId = `tx_act_${activity.instanceId}_u${activity.awardedUnits + unitsToAward}`;
+    const txId = `tx_act_${activity.instanceId}_u${nextUnits}`;
     const res = applyLedgerTransaction(nextEconomy, {
       txId,
       timestampMs,
@@ -239,11 +249,11 @@ function awardDiscreteUnitsForActivity(
   }
 
   const needsDelta = {
-    energy: Math.round(fullPreview.energyDelta * ratio),
-    hunger: Math.round((def.needsDeltaTotal.hunger ?? 0) * ratio),
-    mood: Math.round((def.needsDeltaTotal.mood ?? 0) * ratio),
-    focus: Math.round(fullPreview.focusDelta * ratio),
-    tilt: Math.round(fullPreview.tiltDelta * ratio),
+    energy: cumulativeDelta(fullPreview.energyDelta),
+    hunger: cumulativeDelta(def.needsDeltaTotal.hunger ?? 0),
+    mood: cumulativeDelta(def.needsDeltaTotal.mood ?? 0),
+    focus: cumulativeDelta(fullPreview.focusDelta),
+    tilt: cumulativeDelta(fullPreview.tiltDelta),
   };
 
   const nextStory = { ...state.story };
@@ -272,12 +282,33 @@ function awardDiscreteUnitsForActivity(
   };
 }
 
+export function getActivityRequirementError(
+  state: GameState,
+  activityId: string,
+): string | null {
+  const def = ACTIVITIES_CATALOG[activityId];
+  if (!def) return 'Activity not found.';
+  if (def.requiredCareerLevel && state.careerLevel < def.requiredCareerLevel) {
+    return def.unlockHint ?? `Requires Career Lv ${def.requiredCareerLevel}.`;
+  }
+  if (def.requiredSkill) {
+    const currentLv = state.skills[def.requiredSkill.skillId]?.level ?? 1;
+    if (currentLv < def.requiredSkill.level) {
+      const skillName = SKILL_DEFS[def.requiredSkill.skillId]?.name ?? def.requiredSkill.skillId;
+      return def.unlockHint ?? `Requires ${skillName} Lv ${def.requiredSkill.level}.`;
+    }
+  }
+  return null;
+}
+
 export function canStartActivity(
   state: GameState,
   activityId: string,
 ): { allowed: boolean; reason?: string } {
   const def = ACTIVITIES_CATALOG[activityId];
   if (!def) return { allowed: false, reason: 'Activity not found.' };
+  const reqErr = getActivityRequirementError(state, activityId);
+  if (reqErr) return { allowed: false, reason: reqErr };
   if (state.activeActivity) {
     return { allowed: false, reason: 'Finish or stop your current activity first.' };
   }
@@ -359,6 +390,8 @@ export function enqueueActivity(
   }
   const def = ACTIVITIES_CATALOG[activityId];
   if (!def) return { state, error: 'Activity not found.' };
+  const reqErr = getActivityRequirementError(state, activityId);
+  if (reqErr) return { state, error: reqErr };
   if (state.activityQueue.length >= MAX_ACTIVITY_QUEUE_LENGTH) {
     return {
       state,

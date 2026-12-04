@@ -14,10 +14,13 @@ import {
 } from '../../core/builds/builds';
 import {
   careerXpForNextLevel,
+  getInstalledEquipmentDefs,
+  getSkillUnlockSummary,
   previewAttributeUpgrade,
   skillXpForNextLevel,
 } from '../../core/progression/effects';
 import type { SkillId } from '../../core/types';
+import { HeroPortrait } from '../components/NpcPortrait';
 import { SchoolBadge } from '../components/SchoolBadge';
 
 export function CharacterScreen() {
@@ -30,24 +33,43 @@ export function CharacterScreen() {
   const editCheck = canEditBuild(state);
   const nextCareerXp = careerXpForNextLevel(state.careerLevel);
 
+  const installedDefs = getInstalledEquipmentDefs(state.installedEquipment);
+  const activeGearStudyPct = installedDefs.reduce(
+    (sum, item) => sum + (item.effect.studyXpBonusPct ?? 0),
+    0,
+  );
+  const activeGearFatiguePct = installedDefs.reduce(
+    (sum, item) => sum + (item.effect.pcFatigueReductionPct ?? 0),
+    0,
+  );
+  const activeGearRestPct = installedDefs.reduce(
+    (sum, item) => sum + (item.effect.sleepRecoveryBonusPct ?? 0),
+    0,
+  );
+
   return (
     <div className="flex flex-col gap-4 pb-20">
       {/* Career Header */}
-      <header className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/12 px-4 py-3 flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-bold text-[#F5EFE6] truncate">{state.heroName}</h1>
-          {state.unspentAttributePoints > 0 && (
-            <span className="font-mono-nums text-xs font-semibold text-[#E8A449] whitespace-nowrap shrink-0">
-              +{state.unspentAttributePoints} Stat Pt{state.unspentAttributePoints > 1 ? 's' : ''}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#B5ABA0]">
-          <span className="whitespace-nowrap">Career Lv {state.careerLevel}</span>
-          <span aria-hidden="true">·</span>
-          <span className="whitespace-nowrap">Rep {state.reputation}</span>
-          <span aria-hidden="true">·</span>
-          <SchoolBadge school={composition.dominant} compact />
+      <header className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/12 px-4 py-3 flex flex-col gap-2.5">
+        <div className="flex items-center gap-3">
+          <HeroPortrait name={state.heroName} size="lg" />
+          <div className="min-w-0 flex-1 flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="text-lg font-bold text-[#F5EFE6] truncate">{state.heroName}</h1>
+              {state.unspentAttributePoints > 0 && (
+                <span className="font-mono-nums text-xs font-semibold text-[#E8A449] whitespace-nowrap shrink-0">
+                  +{state.unspentAttributePoints} Stat Pt{state.unspentAttributePoints > 1 ? 's' : ''}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#B5ABA0]">
+              <span className="whitespace-nowrap">Career Lv {state.careerLevel}</span>
+              <span aria-hidden="true">·</span>
+              <span className="whitespace-nowrap">Rep {state.reputation}</span>
+              <span aria-hidden="true">·</span>
+              <SchoolBadge school={composition.dominant} compact />
+            </div>
+          </div>
         </div>
         <div className="flex items-center justify-between text-[11px] font-mono-nums text-[#9A9086]">
           <span>Career Progress</span>
@@ -60,6 +82,12 @@ export function CharacterScreen() {
             className="h-full bg-[#E8A449]"
             style={{ width: `${Math.min(100, (state.careerXp / nextCareerXp) * 100)}%` }}
           />
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#9A9086] pt-0.5 border-t border-[#FFE8C8]/8">
+          <span className="text-[#B5ABA0] font-medium">Active Room Gear:</span>
+          <span className="font-mono-nums text-[#62BF94]">+{activeGearStudyPct}% Study</span>
+          <span className="font-mono-nums text-[#7AB3E6]">-{activeGearFatiguePct}% PC Strain</span>
+          <span className="font-mono-nums text-[#E8A449]">+{activeGearRestPct}% Bed Rest</span>
         </div>
       </header>
 
@@ -114,21 +142,26 @@ export function CharacterScreen() {
                 </div>
 
                 {/* Live Current -> Next Preview Lines */}
-                <div className="border-t border-[#FFE8C8]/10 pt-2 space-y-1">
+                <div className="border-t border-[#FFE8C8]/10 pt-2 space-y-1.5">
                   {previews.map((line) => (
-                    <div
-                      key={line.label}
-                      className="flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="text-[#9A9086] truncate">
-                        {line.label}
-                        {line.isEstimate ? ' (est.)' : ''}
-                      </span>
-                      <span className="font-mono-nums text-[#F5EFE6] whitespace-nowrap inline-flex items-center gap-1">
-                        <span>{line.currentDisplay}</span>
-                        <ArrowRight className="w-3 h-3 text-[#E8A449]" aria-hidden="true" />
-                        <span className="text-[#62BF94] font-semibold">{line.nextDisplay}</span>
-                      </span>
+                    <div key={line.label} className="flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[#C7BEB4] truncate">
+                          {line.label}
+                          {line.isEstimate ? ' (est.)' : ''}
+                        </span>
+                        <span className="font-mono-nums text-[#F5EFE6] whitespace-nowrap inline-flex items-center gap-1">
+                          <span>{line.currentDisplay}</span>
+                          <ArrowRight className="w-3 h-3 text-[#E8A449]" aria-hidden="true" />
+                          <span className="text-[#62BF94] font-semibold">{line.nextDisplay}</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#8E847A]">
+                        <span className="truncate">{line.context}</span>
+                        <span className="whitespace-nowrap shrink-0">
+                          {line.sourceLabel ?? 'Permanent Attribute'}
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -262,7 +295,8 @@ export function CharacterScreen() {
                     Lv {prog.level} ({prog.xp}/{needed} XP)
                   </span>
                 </div>
-                <p className="text-xs text-[#9A9086]">{def.context}</p>
+                <p className="text-xs text-[#B5ABA0]">{def.context}</p>
+                <p className="text-[11px] text-[#8E847A]">{getSkillUnlockSummary(sid)}</p>
                 <div className="h-1.5 w-full rounded-full bg-[#272434] overflow-hidden">
                   <div
                     className="h-full bg-[#5B9BD5]"

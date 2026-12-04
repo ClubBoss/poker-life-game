@@ -15,16 +15,18 @@ const BG_OPTIONS: { id: BackgroundId; shortLabel: string; edgeLabel: string }[] 
 
 export function TitleScreen() {
   const state = useGameStore((s) => s.state);
+  const futureSchemaLocked = useGameStore((s) => s.futureSchemaLocked);
   const startNewCareer = useGameStore((s) => s.startNewCareer);
   const continueCareer = useGameStore((s) => s.continueCareer);
 
   const hasExistingProgress =
-    state.story.mentorIntroSeen ||
-    state.story.completedWorkShifts > 0 ||
-    state.story.completedStudySessions > 0 ||
-    state.story.completedSessionsCount > 0 ||
-    state.ownedItemIds.length > 5 ||
-    state.economy.ledger.length > 1;
+    !futureSchemaLocked &&
+    (state.story.mentorIntroSeen ||
+      state.story.completedWorkShifts > 0 ||
+      state.story.completedStudySessions > 0 ||
+      state.story.completedSessionsCount > 0 ||
+      state.ownedItemIds.length > 5 ||
+      state.economy.ledger.length > 1);
 
   const [selectedBg, setSelectedBg] = useState<BackgroundId>(state.backgroundId);
   const [heroName, setHeroName] = useState<string>(state.heroName || 'Alex');
@@ -34,6 +36,7 @@ export function TitleScreen() {
   const selectedMeta = BG_OPTIONS.find((o) => o.id === selectedBg) ?? BG_OPTIONS[0]!;
 
   const handleStart = () => {
+    if (futureSchemaLocked) return;
     if (hasExistingProgress) {
       continueCareer();
     } else {
@@ -59,6 +62,16 @@ export function TitleScreen() {
   return (
     <main className="min-h-dvh w-full flex flex-col items-center justify-center px-3 py-2 sm:py-5 bg-[#121019]">
       <div className="w-full max-w-[420px] flex flex-col gap-2 sm:gap-3">
+        {futureSchemaLocked && (
+          <div
+            role="alert"
+            className="rounded-xl bg-[#2C1E22] border border-[#D95F59]/50 px-3.5 py-2.5 text-xs text-[#F5EFE6]"
+          >
+            A save created by a newer version of Poker Life is protected in this browser. Update to
+            the newer build to continue without overwriting your career.
+          </div>
+        )}
+
         {/* Room-Led Atmospheric Stage with Integrated Bespoke Title Crest */}
         <section
           aria-label="Poker Life title showcase"
@@ -223,10 +236,15 @@ export function TitleScreen() {
           <button
             type="button"
             data-start="true"
+            disabled={futureSchemaLocked}
             onClick={handleStart}
-            className="w-full min-h-[48px] rounded-xl bg-[#E8A449] hover:bg-[#F2B560] active:scale-[0.99] text-[#14131A] font-bold text-base tracking-tight transition-all shadow-[0_8px_24px_rgba(232,164,73,0.22)]"
+            className="w-full min-h-[48px] rounded-xl bg-[#E8A449] hover:bg-[#F2B560] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.99] text-[#14131A] font-bold text-base tracking-tight transition-all shadow-[0_8px_24px_rgba(232,164,73,0.22)]"
           >
-            {hasExistingProgress ? t('title.cta.continue') : t('title.cta.new')}
+            {futureSchemaLocked
+              ? 'Save Protected (Newer Version)'
+              : hasExistingProgress
+                ? t('title.cta.continue')
+                : t('title.cta.new')}
           </button>
           <p className="text-[10.5px] text-center text-[#8C8278] leading-snug px-2">
             {t('app.disclaimer')}

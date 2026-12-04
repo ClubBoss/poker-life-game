@@ -3,6 +3,9 @@ import { playUiTone } from '../../adapters/audio/soundFx';
 import { SystemClock, type Clock } from '../../adapters/clock/clock';
 import {
   BrowserSaveStorageAdapter,
+  FutureSchemaError,
+  SaveConflictError,
+  WRITER_LEASE_KEY,
   type SaveStorageAdapter,
 } from '../../adapters/storage/saveStorage';
 import { ACTIVITIES_CATALOG, EQUIPMENT_CATALOG } from '../../content/catalogs/gameCatalog';
@@ -66,7 +69,7 @@ interface GameStoreState {
   dismissOfflineSummary: () => void;
   dismissStorageWarning: () => void;
   reloadLatestFromStorage: () => Promise<void>;
-  takeOverMultiTabSession: () => void;
+  takeOverMultiTabSession: () => Promise<void>;
   cmdStartActivity: (activityId: string) => void;
   cmdQueueActivity: (activityId: string) => void;
   cmdRemoveQueuedActivity: (queueId: string) => void;
@@ -82,7 +85,7 @@ interface GameStoreState {
   toggleSoundMuted: () => void;
   toggleReducedMotion: () => void;
   toggleAdvancedDefault: () => void;
-  resetSave: () => Promise<void>;
+  resetSave: (options?: { forceClearFutureSchema?: boolean }) => Promise<void>;
   clearToast: () => void;
 }
 
@@ -90,12 +93,21 @@ let activeClock: Clock = new SystemClock();
 let activeStorage: SaveStorageAdapter = new BrowserSaveStorageAdapter();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSavedAtMs = 0;
+let writeGeneration = 0;
 
 // Multi-tab single-writer coordination
 const TAB_ID = `tab_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`;
 const TAB_CHANNEL_NAME = 'poker_life_tabs_v1';
 let tabChannel: BroadcastChannel | null = null;
 let tabListenersRegistered = false;
+
+function cancelPendingSaves(): void {
+  writeGeneration += 1;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+}
 
 function broadcastTabSave(): void {
   try {
@@ -155,25 +167,61 @@ function publishRoomSnapshot(state: GameState, nowMs: number, justInstalledSlot?
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => {
-  const persistState = async (state: GameState, immediate = false): Promise<void> => {
-    if (get().multiTabConflict || get().futureSchemaLocked) {
-      return;
+  const persistState = async (
+    state: GameState,
+    immediate = false,
+    forceTakeover = false,
+  ): Promise<string | null> => {
+    if (get().futureSchemaLocked) {
+      return null;
     }
-    const runSave = async () => {
+    if (!forceTakeover && get().multiTabConflict) {
+      return null;
+    }
+
+    const expectedGen = writeGeneration;
+
+    const runSave = async (): Promise<string | null> => {
+      if (expectedGen !== writeGeneration) {
+        return null;
+      }
+      if (get().futureSchemaLocked || (!forceTakeover && get().multiTabConflict)) {
+        return null;
+      }
       try {
-        await activeStorage.save(state);
+        await activeStorage.save(state, {
+          tabId: TAB_ID,
+          expectedRevision: activeStorage.getKnownRevision?.(),
+          forceTakeover,
+        });
         lastSavedAtMs = activeClock.now();
         broadcastTabSave();
-        if (get().storageWarning) {
+        if (get().storageWarning && !get().futureSchemaLocked) {
           set({ storageWarning: null });
         }
+        return null;
       } catch (err) {
-        set({
-          storageWarning:
-            err instanceof Error
-              ? `Save failed: ${err.message}`
-              : 'Could not save progress to local storage.',
-        });
+        if (err instanceof FutureSchemaError) {
+          cancelPendingSaves();
+          const msg =
+            'A newer version of Poker Life saved data on this browser. Saving is paused to protect that save.';
+          set({
+            futureSchemaLocked: true,
+            storageWarning: msg,
+          });
+          return msg;
+        }
+        if (err instanceof SaveConflictError) {
+          cancelPendingSaves();
+          set({ multiTabConflict: true });
+          return null;
+        }
+        const msg =
+          err instanceof Error
+            ? `Save failed: ${err.message}`
+            : 'Could not save progress to local storage.';
+        set({ storageWarning: msg });
+        return msg;
       }
     };
 
@@ -182,8 +230,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         clearTimeout(saveTimer);
         saveTimer = null;
       }
-      await runSave();
-      return;
+      return await runSave();
     }
 
     if (saveTimer) clearTimeout(saveTimer);
@@ -191,18 +238,24 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       saveTimer = null;
       void runSave();
     }, 150);
+    return null;
   };
 
   const setupMultiTabGuard = () => {
     if (tabListenersRegistered || typeof window === 'undefined') return;
     tabListenersRegistered = true;
 
+    const onExternalConflict = () => {
+      cancelPendingSaves();
+      set({ multiTabConflict: true });
+    };
+
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         tabChannel = new BroadcastChannel(TAB_CHANNEL_NAME);
         tabChannel.onmessage = (event: MessageEvent<{ type?: string; tabId?: string }>) => {
           if (event.data?.type === 'save_written' && event.data.tabId !== TAB_ID) {
-            set({ multiTabConflict: true });
+            onExternalConflict();
           }
         };
       } catch {
@@ -212,9 +265,24 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     window.addEventListener('storage', (event) => {
       if (event.key === 'poker_life_save_v1' && event.newValue) {
-        set({ multiTabConflict: true });
+        onExternalConflict();
+      } else if (event.key === WRITER_LEASE_KEY && event.newValue) {
+        try {
+          const parsed = JSON.parse(event.newValue) as { tabId?: string };
+          if (parsed.tabId && parsed.tabId !== TAB_ID) {
+            onExternalConflict();
+          }
+        } catch {
+          // Ignore malformed lease event
+        }
       }
     });
+
+    const release = () => {
+      activeStorage.releaseLease?.(TAB_ID);
+    };
+    window.addEventListener('pagehide', release);
+    window.addEventListener('beforeunload', release);
   };
 
   return {
@@ -232,6 +300,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     activeReplayResult: null,
 
     init: async (clock, storage) => {
+      cancelPendingSaves();
       if (clock) activeClock = clock;
       if (storage) activeStorage = storage;
       setupMultiTabGuard();
@@ -251,7 +320,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         typeof window !== 'undefined' &&
         new URLSearchParams(window.location.search).get('autostart') === '1';
 
-      if (detailed.futureSchemaDetected && !detailed.state) {
+      if (detailed.futureSchemaDetected) {
         const fresh = createInitialGameState('student', nowMs);
         publishRoomSnapshot(fresh, nowMs);
         set({
@@ -259,17 +328,30 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           state: fresh,
           nowMs,
           futureSchemaLocked: true,
+          multiTabConflict: false,
           storageWarning:
             'A newer version of Poker Life saved data on this browser. Saving is paused to protect that save.',
         });
         return;
       }
 
+      // Acquire single-writer lease; if another live tab already owns it, pause writes cleanly
+      const leaseGranted = activeStorage.acquireLease
+        ? activeStorage.acquireLease(TAB_ID, false)
+        : true;
+
       let nextState: GameState;
       let storageWarning: string | null = null;
       if (detailed.recoveredFromBackup) {
         storageWarning = 'Recovered your career from the backup checkpoint after a storage hiccup.';
       }
+
+      // Reset conflict/lock flags before hydration save attempt
+      set({
+        multiTabConflict: !leaseGranted,
+        futureSchemaLocked: false,
+        storageWarning,
+      });
 
       if (detailed.state) {
         nextState = processClockTick(detailed.state, nowMs, {
@@ -282,7 +364,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             story: { ...nextState.story, mentorIntroSeen: true },
           };
         }
-        await persistState(nextState, true);
+        if (leaseGranted) {
+          const persistErr = await persistState(nextState, true);
+          if (persistErr) {
+            storageWarning = persistErr;
+          }
+        }
       } else {
         nextState = createInitialGameState('student', nowMs);
         if (urlAutostart) {
@@ -291,7 +378,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             careerStarted: true,
             story: { ...nextState.story, mentorIntroSeen: true },
           };
-          await persistState(nextState, true);
+          if (leaseGranted) {
+            const persistErr = await persistState(nextState, true);
+            if (persistErr) {
+              storageWarning = persistErr;
+            }
+          }
         }
       }
 
@@ -300,9 +392,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         hydrated: true,
         state: nextState,
         nowMs,
-        storageWarning,
-        multiTabConflict: false,
-        futureSchemaLocked: false,
+        storageWarning: get().storageWarning ?? storageWarning,
+        multiTabConflict: get().multiTabConflict || !leaseGranted,
+        futureSchemaLocked: get().futureSchemaLocked,
       });
     },
 
@@ -386,6 +478,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
               : get().activeReplayResult,
         });
       } else {
+        // Renew writer lease periodically while this tab is actively driving the clock
+        if (!get().futureSchemaLocked && nowMs - lastSavedAtMs >= 4_000) {
+          activeStorage.acquireLease?.(TAB_ID, false);
+        }
         set({ nowMs });
       }
     },
@@ -401,6 +497,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     startNewCareer: (backgroundId, heroName = 'Alex') => {
+      if (get().futureSchemaLocked) {
+        set({
+          toastMessage:
+            'A newer-version save is protected on this browser. Saving remains paused.',
+          toastTone: 'error',
+        });
+        return;
+      }
       const nowMs = activeClock.now();
       const fresh = {
         ...createInitialGameState(backgroundId, nowMs, heroName),
@@ -413,7 +517,6 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         activeTab: 'home',
         activeReplayResult: null,
         multiTabConflict: false,
-        futureSchemaLocked: false,
         lastCompletionFeedback: null,
       });
       publishRoomSnapshot(fresh, nowMs);
@@ -421,6 +524,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     continueCareer: () => {
+      if (get().futureSchemaLocked) {
+        set({
+          toastMessage:
+            'A newer-version save is protected on this browser and cannot be loaded by this build.',
+          toastTone: 'error',
+        });
+        return;
+      }
       const prev = get().state;
       const nowMs = activeClock.now();
       const next = { ...prev, careerStarted: true };
@@ -451,13 +562,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     dismissStorageWarning: () => set({ storageWarning: null }),
 
     reloadLatestFromStorage: async () => {
+      cancelPendingSaves();
       set({ multiTabConflict: false });
       await get().init();
     },
 
-    takeOverMultiTabSession: () => {
+    takeOverMultiTabSession: async () => {
+      if (get().futureSchemaLocked) return;
+      cancelPendingSaves();
+      activeStorage.acquireLease?.(TAB_ID, true);
       set({ multiTabConflict: false });
-      void persistState(get().state, true);
+      await persistState(get().state, true, true);
     },
 
     cmdStartActivity: (activityId) => {
@@ -671,8 +786,29 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({ state: next });
     },
 
-    resetSave: async () => {
-      await activeStorage.clear();
+    resetSave: async (options) => {
+      if (get().futureSchemaLocked && !options?.forceClearFutureSchema) {
+        set({
+          toastMessage:
+            'Protected newer-version save cannot be reset without updating the app.',
+          toastTone: 'error',
+        });
+        return;
+      }
+      cancelPendingSaves();
+      try {
+        await activeStorage.clear(options);
+      } catch (err) {
+        if (err instanceof FutureSchemaError) {
+          set({
+            futureSchemaLocked: true,
+            toastMessage: err.message,
+            toastTone: 'error',
+          });
+          return;
+        }
+        throw err;
+      }
       const nowMs = activeClock.now();
       const fresh = createInitialGameState('student', nowMs);
       publishRoomSnapshot(fresh, nowMs);

@@ -1,31 +1,83 @@
 import Phaser from 'phaser';
+import { EQUIPMENT_CATALOG } from '../../content/catalogs/gameCatalog';
 import {
   ensureRoomTextures,
   resolveRoomSpriteKeys,
-  ROOM_H,
-  ROOM_W,
   type RoomSpriteSet,
 } from '../assets/pixelRoomRenderer';
-import { gameBridge, type RoomViewModel } from '../bridge/gameBridge';
+import {
+  gameBridge,
+  type RoomHotspotId,
+  type RoomViewModel,
+} from '../bridge/gameBridge';
 
+const STAGE_W = 576;
+const STAGE_H = 448;
+
+const SPRITE_FILES: Record<string, string> = {
+  room_shell: '/assets/sprites/room_shell.png',
+  bed_t1: '/assets/sprites/bed_t1.png',
+  bed_t2: '/assets/sprites/bed_t2.png',
+  desk_t1: '/assets/sprites/desk_t1.png',
+  desk_t2: '/assets/sprites/desk_t2.png',
+  chair_t1: '/assets/sprites/chair_t1.png',
+  chair_t2: '/assets/sprites/chair_t2.png',
+  pc_t1: '/assets/sprites/pc_t1.png',
+  pc_t2: '/assets/sprites/pc_t2.png',
+  decor_t1: '/assets/sprites/decor_t1.png',
+  decor_t2: '/assets/sprites/decor_t2.png',
+  decor_t3: '/assets/sprites/decor_t3.png',
+  parcel_box: '/assets/sprites/parcel_box.png',
+  hero_idle: '/assets/sprites/hero_idle.png',
+  hero_study: '/assets/sprites/hero_study.png',
+  hero_rest: '/assets/sprites/hero_rest.png',
+  hero_eat: '/assets/sprites/hero_eat.png',
+  vignette_courier: '/assets/sprites/vignette_courier.png',
+  vignette_barista: '/assets/sprites/vignette_barista.png',
+  vignette_office: '/assets/sprites/vignette_office.png',
+  vignette_live_club: '/assets/sprites/vignette_live_club.png',
+};
+
+interface DustMote {
+  rect: Phaser.GameObjects.Rectangle;
+  baseX: number;
+  baseY: number;
+  phase: number;
+  speed: number;
+}
+
+/**
+ * Interactive 16-bit Isometric Living Room Scene (576x448, pixelArt nearest-neighbor).
+ * Loads verified local transparent RGBA PNG sprites from /assets/sprites/ with automatic
+ * fallback to the modular procedural pixelRoomRenderer if any image asset fails to load.
+ */
 export class RoomScene extends Phaser.Scene {
-  private sprites!: RoomSpriteSet;
-  private shellImg!: Phaser.GameObjects.Image;
+  private usePngMode = false;
+  private fallbackSprites: RoomSpriteSet | null = null;
+
   private bedImg!: Phaser.GameObjects.Image;
   private decorImg!: Phaser.GameObjects.Image;
   private chairImg!: Phaser.GameObjects.Image;
-  private charImg!: Phaser.GameObjects.Image;
+  private heroImg!: Phaser.GameObjects.Image;
   private deskImg!: Phaser.GameObjects.Image;
   private pcImg!: Phaser.GameObjects.Image;
   private parcelImg!: Phaser.GameObjects.Image;
-  private sunImg!: Phaser.GameObjects.Image;
-  private eveningImg!: Phaser.GameObjects.Image;
+
+  private glowDecor!: Phaser.GameObjects.Ellipse;
+  private glowScreen!: Phaser.GameObjects.Ellipse;
+  private eveningWash!: Phaser.GameObjects.Rectangle;
+
+  private vignetteFrame!: Phaser.GameObjects.Rectangle;
   private vignetteImg!: Phaser.GameObjects.Image;
-  private dustMotes: { g: Phaser.GameObjects.Rectangle; baseX: number; baseY: number; phase: number }[] = [];
+  private vignetteTint!: Phaser.GameObjects.Rectangle;
+
+  private hotspotHint!: Phaser.GameObjects.Text;
+  private dustMotes: DustMote[] = [];
 
   private currentVm: RoomViewModel | null = null;
-  private animFrame: 0 | 1 | 2 | 3 = 0;
-  private animAccumMs = 0;
+  private animClockMs = 0;
+  private fallbackFrame: 0 | 1 | 2 | 3 = 0;
+  private fallbackAccumMs = 0;
   private pulseMs = 0;
   private pulseTarget: Phaser.GameObjects.Image | null = null;
   private unsubscribe?: () => void;
@@ -34,162 +86,518 @@ export class RoomScene extends Phaser.Scene {
     super('RoomScene');
   }
 
+  preload(): void {
+    for (const [key, url] of Object.entries(SPRITE_FILES)) {
+      if (!this.textures.exists(key)) {
+        this.load.image(key, url);
+      }
+    }
+  }
+
   create(): void {
-    this.cameras.main.setBackgroundColor('#14121C');
-    this.sprites = ensureRoomTextures(this);
+    this.cameras.main.setBackgroundColor('#14111D');
 
-    const cx = ROOM_W / 2;
-    const cy = ROOM_H / 2;
+    const criticalKeys = ['room_shell', 'bed_t1', 'desk_t1', 'chair_t1', 'pc_t1', 'decor_t1', 'hero_idle'];
+    this.usePngMode = criticalKeys.every((k) => this.textures.exists(k));
 
-    // Depth-sorted modular isometric layers for true occlusion
-    this.shellImg = this.add.image(cx, cy, this.sprites.shell).setDepth(10);
-    this.bedImg = this.add.image(cx, cy, this.sprites.bedT1).setDepth(20);
-    this.decorImg = this.add.image(cx, cy, this.sprites.decorT1).setDepth(25);
-    this.chairImg = this.add.image(cx, cy, this.sprites.chairT1).setDepth(30);
-    this.charImg = this.add.image(cx, cy, this.sprites.charIdle[0]).setDepth(40);
-    this.deskImg = this.add.image(cx, cy, this.sprites.deskT1).setDepth(50);
-    this.pcImg = this.add.image(cx, cy, this.sprites.pcT1Off).setDepth(60);
-    this.parcelImg = this.add
-      .image(cx, cy, this.sprites.parcel)
-      .setDepth(65)
-      .setVisible(false);
-    this.sunImg = this.add.image(cx, cy, this.sprites.sunbeams).setDepth(80);
-    this.eveningImg = this.add
-      .image(cx, cy, this.sprites.eveningTint)
-      .setDepth(82)
-      .setAlpha(0);
-    this.vignetteImg = this.add
-      .image(cx, cy, this.sprites.vignetteCourier[0])
-      .setDepth(95)
-      .setVisible(false);
+    if (this.usePngMode) {
+      this.buildPngDiorama();
+    } else {
+      this.buildProceduralFallback();
+    }
 
-    // Subtle sunlit dust motes drifting across the golden window beams
-    const moteCoords: [number, number][] = [
-      [96, 108],
-      [118, 122],
-      [82, 134],
-      [134, 140],
-      [108, 150],
-      [148, 118],
-    ];
-    this.dustMotes = moteCoords.map(([x, y], idx) => ({
-      g: this.add.rectangle(x, y, 2, 2, 0xffe8a3, 0.5).setDepth(86),
-      baseX: x,
-      baseY: y,
-      phase: idx * 1.25,
-    }));
+    this.createAmbientMotes();
+    this.createOffHomeVignetteLayer();
+    this.createHotspotHint();
 
     this.unsubscribe = gameBridge.subscribeRoom((vm) => {
-      const prevSlot = this.currentVm?.justInstalledSlot;
-      this.currentVm = vm;
-      if (vm.justInstalledSlot && vm.justInstalledSlot !== prevSlot && !vm.reducedMotion) {
-        this.triggerInstallPulse(vm.justInstalledSlot);
-      }
-      this.applyViewModel();
+      this.applyViewModel(vm);
     });
 
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    const cleanup = () => {
       this.unsubscribe?.();
-    });
-    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
-      this.unsubscribe?.();
-    });
-  }
-
-  private triggerInstallPulse(slot: string): void {
-    const map: Record<string, Phaser.GameObjects.Image> = {
-      bed: this.bedImg,
-      decor: this.decorImg,
-      chair: this.chairImg,
-      desk: this.deskImg,
-      computer: this.pcImg,
+      this.unsubscribe = undefined;
     };
-    this.pulseTarget = map[slot] ?? null;
-    this.pulseMs = this.pulseTarget ? 700 : 0;
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
   }
 
-  private applyViewModel(): void {
-    if (!this.currentVm || !this.sprites) return;
+  private buildPngDiorama(): void {
+    const cx = STAGE_W / 2;
+    const cy = STAGE_H / 2 + 4;
+
+    // 1. Isometric room shell
+    this.add.image(cx, cy, 'room_shell').setDepth(10);
+
+    // Subtle warm aquarium / lantern ambient floor bounce
+    this.glowDecor = this.add
+      .ellipse(166, 286, 108, 48, 0x4ee8d0, 0)
+      .setDepth(18)
+      .setBlendMode(Phaser.BlendModes.ADD);
+
+    // 2. Bed / Daybed along back-right window wall
+    this.bedImg = this.add
+      .image(366, 272, 'bed_t1')
+      .setOrigin(0.5, 0.82)
+      .setDepth(22);
+
+    // 3. Left-wall Decor (Side Stand / Reef Aquarium / Trophy Stand)
+    this.decorImg = this.add
+      .image(170, 284, 'decor_t1')
+      .setOrigin(0.5, 0.82)
+      .setDepth(26);
+
+    // 4. Desk Chair tucked over the center rug
+    this.chairImg = this.add
+      .image(244, 344, 'chair_t1')
+      .setOrigin(0.5, 0.82)
+      .setDepth(32);
+
+    // 5. Expressive Protagonist Alex (position & depth adapt to idle/study/rest/eat)
+    this.heroImg = this.add
+      .image(250, 340, 'hero_idle')
+      .setOrigin(0.5, 0.84)
+      .setDepth(38);
+
+    // 6. Study / Grinder Desk in front-center
+    this.deskImg = this.add
+      .image(304, 382, 'desk_t1')
+      .setOrigin(0.5, 0.82)
+      .setDepth(44);
+
+    // 7. Computer / Dual-Screen Rig atop the desk
+    this.pcImg = this.add
+      .image(308, 326, 'pc_t1')
+      .setOrigin(0.5, 0.82)
+      .setDepth(50);
+
+    // Subtle monitor glow on study / online poker
+    this.glowScreen = this.add
+      .ellipse(296, 312, 84, 52, 0xe8a449, 0)
+      .setDepth(52)
+      .setBlendMode(Phaser.BlendModes.ADD);
+
+    // 8. Delivery parcel near wooden left doorway
+    this.parcelImg = this.add
+      .image(118, 336, 'parcel_box')
+      .setOrigin(0.5, 0.85)
+      .setDepth(56)
+      .setVisible(false);
+
+    // 9. Soft evening atmosphere tint
+    this.eveningWash = this.add
+      .rectangle(STAGE_W / 2, STAGE_H / 2, STAGE_W, STAGE_H, 0x16102b, 0)
+      .setDepth(60);
+
+    // Interactive room hotspots (real command routing via gameBridge)
+    this.registerHotspot(this.bedImg, 'bed', 'Bed · Rest & Recover');
+    this.registerHotspot(this.decorImg, 'decor', 'Decor · Room Upgrades');
+    this.registerHotspot(this.deskImg, 'desk', 'Desk · Study Craft');
+    this.registerHotspot(this.pcImg, 'computer', 'Computer · Online Poker');
+
+    // Left wooden apartment doorway interactive zone
+    const doorZone = this.add
+      .zone(96, 266, 72, 130)
+      .setDepth(58)
+      .setInteractive({ useHandCursor: true });
+    doorZone.on('pointerover', () => this.showHint('Door · Work Shifts & Live Clubs', 102, 198));
+    doorZone.on('pointerout', () => this.hideHint());
+    doorZone.on('pointerdown', () => {
+      this.flashHotspotFeedback(102, 268);
+      gameBridge.publishHotspotSelect('door');
+    });
+  }
+
+  private registerHotspot(
+    target: Phaser.GameObjects.Image,
+    id: RoomHotspotId,
+    label: string,
+  ): void {
+    target.setInteractive({ useHandCursor: true });
+    target.on('pointerover', () => {
+      target.setTint(0xfff1d6);
+      this.showHint(label, target.x, target.y - target.displayHeight * 0.72);
+    });
+    target.on('pointerout', () => {
+      target.clearTint();
+      this.hideHint();
+    });
+    target.on('pointerdown', () => {
+      this.flashHotspotFeedback(target.x, target.y - 24);
+      gameBridge.publishHotspotSelect(id);
+    });
+  }
+
+  private flashHotspotFeedback(x: number, y: number): void {
+    if (this.currentVm?.reducedMotion) return;
+    const ring = this.add
+      .circle(x, y, 10, 0xe8a449, 0.28)
+      .setStrokeStyle(2, 0xf6c978, 0.85)
+      .setDepth(75);
+    this.tweens.add({
+      targets: ring,
+      scale: 2.3,
+      alpha: 0,
+      duration: 280,
+      ease: 'Cubic.easeOut',
+      onComplete: () => ring.destroy(),
+    });
+  }
+
+  private buildProceduralFallback(): void {
+    const sprites = ensureRoomTextures(this);
+    this.fallbackSprites = sprites;
+    const cx = STAGE_W / 2;
+    const cy = STAGE_H / 2;
+    const s = 2;
+
+    this.add.image(cx, cy, sprites.shell).setScale(s).setDepth(10);
+    this.bedImg = this.add.image(cx, cy, sprites.bedT1).setScale(s).setDepth(20);
+    this.decorImg = this.add.image(cx, cy, sprites.decorT1).setScale(s).setDepth(25);
+    this.chairImg = this.add.image(cx, cy, sprites.chairT1).setScale(s).setDepth(30);
+    this.heroImg = this.add.image(cx, cy, sprites.charIdle[0]).setScale(s).setDepth(35);
+    this.deskImg = this.add.image(cx, cy, sprites.deskT1).setScale(s).setDepth(40);
+    this.pcImg = this.add.image(cx, cy, sprites.pcT1Off).setScale(s).setDepth(45);
+    this.parcelImg = this.add.image(cx, cy, sprites.parcel).setScale(s).setDepth(55).setVisible(false);
+    this.glowDecor = this.add.ellipse(160, 280, 60, 30, 0x4ee8d0, 0).setDepth(18);
+    this.glowScreen = this.add.ellipse(300, 310, 60, 30, 0xe8a449, 0).setDepth(52);
+    this.eveningWash = this.add.rectangle(cx, cy, STAGE_W, STAGE_H, 0x16102b, 0).setDepth(60);
+  }
+
+  private createAmbientMotes(): void {
+    const positions = [
+      { x: 210, y: 178 },
+      { x: 244, y: 204 },
+      { x: 278, y: 230 },
+      { x: 328, y: 196 },
+      { x: 374, y: 214 },
+      { x: 256, y: 268 },
+      { x: 312, y: 254 },
+    ];
+    for (let i = 0; i < positions.length; i++) {
+      const p = positions[i]!;
+      const rect = this.add
+        .rectangle(p.x, p.y, 3, 3, 0xffe4a8, 0.34)
+        .setDepth(64);
+      this.dustMotes.push({
+        rect,
+        baseX: p.x,
+        baseY: p.y,
+        phase: i * 1.17,
+        speed: 0.7 + (i % 3) * 0.25,
+      });
+    }
+  }
+
+  private createOffHomeVignetteLayer(): void {
+    this.vignetteTint = this.add
+      .rectangle(STAGE_W / 2, STAGE_H / 2, STAGE_W, STAGE_H, 0x0d0a16, 0.86)
+      .setDepth(78)
+      .setVisible(false);
+    this.vignetteFrame = this.add
+      .rectangle(STAGE_W / 2, STAGE_H / 2, 476, 360, 0x221b2d, 1)
+      .setStrokeStyle(3, 0xe8a449, 0.65)
+      .setDepth(79)
+      .setVisible(false);
+    const defaultKey = this.textures.exists('vignette_courier')
+      ? 'vignette_courier'
+      : this.fallbackSprites?.vignetteCourier[0] ?? 'room_shell';
+    this.vignetteImg = this.add
+      .image(STAGE_W / 2, STAGE_H / 2, defaultKey)
+      .setDepth(80)
+      .setVisible(false);
+  }
+
+  private createHotspotHint(): void {
+    this.hotspotHint = this.add
+      .text(STAGE_W / 2, 24, '', {
+        fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#F7EFE4',
+        backgroundColor: '#191524',
+        padding: { x: 10, y: 5 },
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(95)
+      .setVisible(false);
+  }
+
+  private showHint(label: string, x: number, y: number): void {
+    if (!this.hotspotHint) return;
+    if (this.vignetteImg.visible) return;
+    const clampedX = Phaser.Math.Clamp(x, 110, STAGE_W - 110);
+    const clampedY = Phaser.Math.Clamp(y, 44, STAGE_H - 20);
+    this.hotspotHint.setText(label).setPosition(clampedX, clampedY).setVisible(true);
+  }
+
+  private hideHint(): void {
+    this.hotspotHint?.setVisible(false);
+  }
+
+  private resolveItemTier(itemId: string): number {
+    return EQUIPMENT_CATALOG[itemId]?.tier ?? 1;
+  }
+
+  private resolveSpriteVariant(itemId: string): string {
+    return EQUIPMENT_CATALOG[itemId]?.spriteVariant ?? '';
+  }
+
+  private applyViewModel(vm: RoomViewModel): void {
+    if (!this.sys || !this.bedImg?.scene) {
+      this.unsubscribe?.();
+      this.unsubscribe = undefined;
+      return;
+    }
+    const prevSlot = this.currentVm?.justInstalledSlot;
+    this.currentVm = vm;
+
+    if (vm.justInstalledSlot && vm.justInstalledSlot !== prevSlot && !vm.reducedMotion) {
+      this.pulseMs = 1100;
+      switch (vm.justInstalledSlot) {
+        case 'bed':
+          this.pulseTarget = this.bedImg;
+          break;
+        case 'desk':
+          this.pulseTarget = this.deskImg;
+          break;
+        case 'chair':
+          this.pulseTarget = this.chairImg;
+          break;
+        case 'computer':
+          this.pulseTarget = this.pcImg;
+          break;
+        case 'decor':
+          this.pulseTarget = this.decorImg;
+          break;
+        default:
+          this.pulseTarget = null;
+      }
+    }
+
+    this.renderCurrentVisuals();
+  }
+
+  private renderCurrentVisuals(): void {
     const vm = this.currentVm;
-    const keys = resolveRoomSpriteKeys(
-      this.sprites,
+    if (!vm || !this.sys || !this.bedImg?.scene) return;
+
+    if (!this.usePngMode && this.fallbackSprites) {
+      this.renderProceduralFallback(vm);
+      return;
+    }
+
+    const eq = vm.installedEquipment;
+
+    // 1. Modular Furniture Textures (Tier 1 vs Tier 2/3 distinct PNGs + subtle accent polish for sidegrades)
+    const bedTier = this.resolveItemTier(eq.bed);
+    this.bedImg.setTexture(bedTier >= 2 ? 'bed_t2' : 'bed_t1');
+    this.bedImg.setPosition(366, bedTier >= 2 ? 274 : 272);
+    if (this.resolveSpriteVariant(eq.bed) === 'bed_t3') {
+      this.bedImg.setTint(0xf5e8ff);
+    } else if (!this.bedImg.input?.enabled || this.hotspotHint.visible === false) {
+      this.bedImg.clearTint();
+    }
+
+    const deskTier = this.resolveItemTier(eq.desk);
+    this.deskImg.setTexture(deskTier >= 2 ? 'desk_t2' : 'desk_t1');
+    this.deskImg.setPosition(304, deskTier >= 2 ? 384 : 382);
+
+    const chairTier = this.resolveItemTier(eq.chair);
+    this.chairImg.setTexture(chairTier >= 2 ? 'chair_t2' : 'chair_t1');
+    this.chairImg.setPosition(244, chairTier >= 2 ? 348 : 344);
+
+    const pcTier = this.resolveItemTier(eq.computer);
+    this.pcImg.setTexture(pcTier >= 2 ? 'pc_t2' : 'pc_t1');
+    this.pcImg.setPosition(pcTier >= 2 ? 306 : 308, deskTier >= 2 ? 320 : 326);
+
+    const decorVariant = this.resolveSpriteVariant(eq.decor);
+    const decorKey =
+      decorVariant === 'decor_t3' && this.textures.exists('decor_t3')
+        ? 'decor_t3'
+        : this.resolveItemTier(eq.decor) >= 2
+          ? 'decor_t2'
+          : 'decor_t1';
+    this.decorImg.setTexture(decorKey);
+    this.decorImg.setPosition(decorKey === 'decor_t1' ? 168 : 172, decorKey === 'decor_t2' ? 286 : 284);
+
+    // Ambient glow matching installed decor
+    if (decorKey === 'decor_t2') {
+      this.glowDecor.setFillStyle(0x46e6cc, 0.16);
+    } else if (decorKey === 'decor_t3') {
+      this.glowDecor.setFillStyle(0xf2b04d, 0.18);
+    } else {
+      this.glowDecor.setFillStyle(0x46e6cc, 0);
+    }
+
+    // Delivery parcel visibility
+    this.parcelImg.setVisible(vm.hasPendingDelivery);
+
+    // Evening / late-night subtle lighting mood
+    const isNight = vm.clockHour >= 21 || vm.clockHour < 6;
+    this.eveningWash.setAlpha(isNight ? 0.14 : 0);
+
+    // 2. Hero Presence vs Off-Home Vignette (NEVER show hero at home while working offsite or at live club!)
+    const isWorkingOffsite = vm.activeCategory === 'work';
+    const isLiveClub = vm.hasLiveCompetition;
+    const isOffHome = isWorkingOffsite || isLiveClub;
+
+    if (isOffHome) {
+      this.heroImg.setVisible(false);
+      this.glowScreen.setAlpha(0);
+      this.hideHint();
+
+      let vignetteKey = 'vignette_courier';
+      if (isLiveClub) {
+        vignetteKey = 'vignette_live_club';
+      } else if (vm.activeActivityId === 'work_barista') {
+        vignetteKey = 'vignette_barista';
+      } else if (vm.activeActivityId === 'work_night_ledger') {
+        vignetteKey = 'vignette_office';
+      }
+
+      this.vignetteTint.setVisible(true);
+      this.vignetteFrame.setVisible(true);
+      this.vignetteImg.setTexture(vignetteKey).setVisible(true);
+    } else {
+      this.vignetteTint.setVisible(false);
+      this.vignetteFrame.setVisible(false);
+      this.vignetteImg.setVisible(false);
+      this.heroImg.setVisible(true);
+
+      const isStudyOrOnline = vm.activeCategory === 'study' || vm.hasOnlineCompetition;
+      if (vm.activeCategory === 'rest') {
+        this.heroImg
+          .setTexture('hero_rest')
+          .setPosition(366, 250)
+          .setDepth(28);
+        this.glowScreen.setAlpha(0);
+      } else if (vm.activeCategory === 'eat') {
+        this.heroImg
+          .setTexture('hero_eat')
+          .setPosition(344, 272)
+          .setDepth(28);
+        this.glowScreen.setAlpha(0);
+      } else if (isStudyOrOnline) {
+        this.heroImg
+          .setTexture('hero_study')
+          .setPosition(262, 336)
+          .setDepth(38);
+        this.glowScreen.setFillStyle(vm.hasOnlineCompetition ? 0x52c48c : 0xe8a449, 0.2);
+      } else {
+        this.heroImg
+          .setTexture('hero_idle')
+          .setPosition(248, 344)
+          .setDepth(38);
+        this.glowScreen.setAlpha(0.05);
+      }
+    }
+  }
+
+  private renderProceduralFallback(vm: RoomViewModel): void {
+    const sprites = this.fallbackSprites;
+    if (!sprites) return;
+    const resolved = resolveRoomSpriteKeys(
+      sprites,
       vm.installedEquipment,
       vm.activeCategory,
       vm.activeActivityId,
-      this.animFrame,
+      this.fallbackFrame,
       vm.hasOnlineCompetition,
       vm.hasLiveCompetition,
     );
-
-    this.bedImg.setTexture(keys.bedKey);
-    this.decorImg.setTexture(keys.decorKey);
-    this.chairImg.setTexture(keys.chairKey);
-    this.deskImg.setTexture(keys.deskKey);
-    this.pcImg.setTexture(keys.pcKey);
-    this.charImg.setTexture(keys.charKey);
-    this.charImg.setVisible(keys.heroInRoom);
-
-    if (keys.vignetteKey) {
-      this.vignetteImg.setTexture(keys.vignetteKey).setVisible(true);
-    } else {
-      this.vignetteImg.setVisible(false);
-    }
-
-    // True depth occlusion: resting on bed (22), eating at side table (35), seated behind desk (40)
-    if (vm.activeCategory === 'rest') {
-      this.charImg.setDepth(22);
-    } else if (vm.activeCategory === 'eat') {
-      this.charImg.setDepth(35);
-    } else {
-      this.charImg.setDepth(40);
-    }
-
+    this.bedImg.setTexture(resolved.bedKey);
+    this.decorImg.setTexture(resolved.decorKey);
+    this.chairImg.setTexture(resolved.chairKey);
+    this.deskImg.setTexture(resolved.deskKey);
+    this.pcImg.setTexture(resolved.pcKey);
     this.parcelImg.setVisible(vm.hasPendingDelivery);
+    const isNight = vm.clockHour >= 21 || vm.clockHour < 6;
+    this.eveningWash.setAlpha(isNight ? 0.14 : 0);
 
-    // Subtle real-clock time-of-day warmth (never darkens visibility)
-    const hour = vm.clockHour;
-    const isNight = hour < 6 || hour >= 20;
-    const isGolden = hour >= 16 && hour < 20;
-    this.sunImg.setAlpha(isNight ? 0.35 : isGolden ? 1.0 : 0.82);
-    this.eveningImg.setAlpha(isNight ? 0.65 : isGolden ? 0.12 : 0.0);
+    if (resolved.vignetteKey) {
+      this.heroImg.setVisible(false);
+      this.vignetteTint.setVisible(true);
+      this.vignetteFrame.setVisible(false);
+      this.vignetteImg.setTexture(resolved.vignetteKey).setScale(2).setVisible(true);
+    } else {
+      this.vignetteTint.setVisible(false);
+      this.vignetteFrame.setVisible(false);
+      this.vignetteImg.setVisible(false);
+      this.heroImg.setVisible(resolved.heroInRoom);
+      if (resolved.heroInRoom) this.heroImg.setTexture(resolved.charKey);
+    }
   }
 
   update(_time: number, delta: number): void {
-    const clampedDt = Math.min(delta, 50);
-    const reduced = this.currentVm?.reducedMotion ?? false;
+    const vm = this.currentVm;
+    if (!vm) return;
 
-    // Gentle highlight pulse when an upgrade newly installs
-    if (this.pulseMs > 0 && this.pulseTarget) {
-      this.pulseMs = Math.max(0, this.pulseMs - clampedDt);
-      if (this.pulseMs === 0) {
-        this.pulseTarget.setAlpha(1);
+    if (vm.reducedMotion) {
+      for (const m of this.dustMotes) m.rect.setVisible(false);
+      if (this.pulseTarget) {
+        this.pulseTarget.setScale(this.usePngMode ? 1 : 2);
         this.pulseTarget = null;
-      } else {
-        const wave = 0.78 + 0.22 * Math.sin(this.pulseMs * 0.03);
-        this.pulseTarget.setAlpha(wave);
+      }
+      return;
+    }
+
+    this.animClockMs += delta;
+
+    // Fallback frame ticker
+    if (!this.usePngMode) {
+      this.fallbackAccumMs += delta;
+      if (this.fallbackAccumMs >= 320) {
+        this.fallbackAccumMs = 0;
+        this.fallbackFrame = ((this.fallbackFrame + 1) % 4) as 0 | 1 | 2 | 3;
+        this.renderCurrentVisuals();
       }
     }
 
-    if (reduced) return;
+    // Subtle organic motion on PNG hero & ambient glows
+    if (this.usePngMode) {
+      const t = this.animClockMs / 1000;
+      const isOffHome = vm.activeCategory === 'work' || vm.hasLiveCompetition;
 
-    this.animAccumMs += clampedDt;
-    const fastLoop =
-      this.currentVm?.activeCategory === 'study' ||
-      this.currentVm?.activeCategory === 'work' ||
-      this.currentVm?.activeCategory === 'competition';
-    const frameInterval = fastLoop ? 320 : 620;
+      if (!isOffHome && this.heroImg.visible) {
+        const isStudyOrOnline = vm.activeCategory === 'study' || vm.hasOnlineCompetition;
+        if (vm.activeCategory === 'rest') {
+          this.heroImg.y = 250 + Math.sin(t * 1.4) * 1.1;
+        } else if (vm.activeCategory === 'eat') {
+          this.heroImg.y = 272 + Math.sin(t * 2.4) * 1.3;
+        } else if (isStudyOrOnline) {
+          this.heroImg.y = 336 + Math.sin(t * 6.0) * 0.9;
+          this.glowScreen.setAlpha(0.15 + Math.sin(t * 3.8) * 0.06);
+        } else {
+          this.heroImg.y = 344 + Math.sin(t * 1.9) * 1.2;
+        }
+      }
 
-    if (this.animAccumMs >= frameInterval) {
-      this.animAccumMs = 0;
-      this.animFrame = ((this.animFrame + 1) % 4) as 0 | 1 | 2 | 3;
-      this.applyViewModel();
+      if (vm.hasPendingDelivery && this.parcelImg.visible) {
+        this.parcelImg.y = 336 + Math.sin(t * 3.2) * 2.0;
+      }
+
+      // Gentle sunbeam dust motes
+      for (const m of this.dustMotes) {
+        m.rect.setVisible(!isOffHome);
+        if (!isOffHome) {
+          m.rect.x = m.baseX + Math.sin(t * m.speed + m.phase) * 7;
+          m.rect.y = m.baseY + Math.cos(t * (m.speed * 0.8) + m.phase) * 5;
+          m.rect.setAlpha(0.18 + (Math.sin(t * 1.4 + m.phase) + 1) * 0.14);
+        }
+      }
     }
 
-    const sec = _time * 0.0011;
-    for (const m of this.dustMotes) {
-      m.g.x = m.baseX + Math.sin(sec + m.phase) * 3.2;
-      m.g.y = m.baseY + Math.cos(sec * 0.8 + m.phase) * 2.2;
-      m.g.alpha = 0.24 + 0.34 * Math.sin(sec * 1.3 + m.phase);
+    // Newly installed furniture celebration pulse
+    if (this.pulseMs > 0 && this.pulseTarget) {
+      this.pulseMs = Math.max(0, this.pulseMs - delta);
+      const baseScale = this.usePngMode ? 1 : 2;
+      const boost = Math.sin((this.pulseMs / 1100) * Math.PI * 3) * 0.06;
+      this.pulseTarget.setScale(baseScale + boost);
+      if (this.pulseMs === 0) {
+        this.pulseTarget.setScale(baseScale);
+        this.pulseTarget = null;
+      }
     }
   }
 }

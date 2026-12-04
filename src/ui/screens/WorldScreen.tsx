@@ -41,8 +41,12 @@ export function WorldScreen() {
   const resetSave = useGameStore((s) => s.resetSave);
 
   const [confirmReset, setConfirmReset] = useState(false);
+  const [shopTierFilter, setShopTierFilter] = useState<'all' | 2 | 3>('all');
 
-  const shopItems = Object.values(EQUIPMENT_CATALOG).filter((item) => item.priceCents > 0);
+  const shopItems = Object.values(EQUIPMENT_CATALOG)
+    .filter((item) => item.priceCents > 0)
+    .filter((item) => shopTierFilter === 'all' || item.tier === shopTierFilter)
+    .sort((a, b) => a.tier - b.tier || a.priceCents - b.priceCents);
   const activeDeliveries = state.deliveries.filter(
     (d) => d.status === 'ordered' || d.status === 'in_transit',
   );
@@ -116,6 +120,33 @@ export function WorldScreen() {
             </span>
           </div>
 
+          {/* Tier Filter Strip */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#B5ABA0]">Room Upgrades</span>
+            <div className="flex items-center gap-0.5 bg-[#181622] p-0.5 rounded-lg">
+              {(
+                [
+                  ['all', 'All'],
+                  [2, 'Tier 2'],
+                  [3, 'Tier 3'],
+                ] as const
+              ).map(([tierVal, label]) => (
+                <button
+                  key={String(tierVal)}
+                  type="button"
+                  onClick={() => setShopTierFilter(tierVal)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    shopTierFilter === tierVal
+                      ? 'bg-[#2B273A] text-[#E8A449]'
+                      : 'text-[#9A9086] hover:text-[#F5EFE6]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {activeDeliveries.length > 0 && (
             <div className="rounded-xl bg-[#1F1D2C] border border-[#5B9BD5]/35 px-3.5 py-3 flex flex-col gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7AB3E6]">
@@ -166,8 +197,11 @@ export function WorldScreen() {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <h3 className="text-sm font-semibold text-[#F5EFE6]">{item.name}</h3>
+                      <span className="text-[11px] font-mono-nums text-[#E8A449]">
+                        Tier {item.tier}
+                      </span>
                       <span className="text-[11px] text-[#9A9086] capitalize">{item.slot}</span>
                     </div>
                     <p className="text-xs text-[#B5ABA0] mt-0.5 leading-snug">{item.description}</p>
@@ -295,7 +329,12 @@ export function WorldScreen() {
                   <SchoolBadge school={npc.school} compact />
                 </div>
                 <p className="text-xs text-[#B5ABA0] leading-snug">{npc.bio}</p>
-                <div className="text-[11px] text-[#9A9086] pt-0.5">
+                <p className="text-xs text-[#E8A449]/95 italic leading-snug">{npc.rivalIntro}</p>
+                <div className="text-[11px] text-[#9A9086] pt-0.5 leading-snug">
+                  Observed:{' '}
+                  <span className="text-[#D8CFC4]">{npc.observedTendency}</span>
+                </div>
+                <div className="text-[11px] text-[#9A9086]">
                   Techniques:{' '}
                   <span className="text-[#F5EFE6]">
                     {npc.equippedTechniqueIds

@@ -1,12 +1,20 @@
 {
   "project": "Poker Life: Zero to Legend",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "shippedAssets": {
-    "roomSprites": {
+    "roomSpritesPng": {
+      "manifest": "public/assets/sprites/manifest.json",
+      "directory": "public/assets/sprites/",
+      "count": 29,
+      "type": "original-build-time-pixel-art-png",
+      "status": "shipped-primary",
+      "notes": "29 verified local RGBA PNG assets (isometric room shell, Tier 1 & Tier 2/3 modular furniture slots, 4 expressive protagonist poses, 4 off-home Smalltown vignettes, and 8 character portraits) loaded at runtime in Phaser RoomScene (pixelArt:true nearest-neighbor) and UI portrait components. Processed deterministically via scripts/process-sprites.mjs (flood-fill chroma-key alpha cutout + halo cleanup). Zero runtime generative APIs."
+    },
+    "roomProceduralFallback": {
       "source": "src/game/assets/pixelRoomRenderer.ts",
-      "type": "original-procedural-pixel-art",
-      "status": "shipped",
-      "notes": "Modular depth-sorted isometric pixel-art room architecture, lighting, furniture tiers, animated aquarium, multi-frame hero sprite animations, and off-home vignette overlays."
+      "type": "original-procedural-pixel-art-fallback",
+      "status": "fallback-only",
+      "notes": "Retained as automatic fallback if any local PNG sprite fails to load in offline/restricted contexts."
     },
     "tableScene": {
       "source": "src/game/scenes/TableScene.ts",
@@ -45,6 +53,5 @@
       "license": "SIL Open Font License 1.1",
       "delivery": "Google Fonts stylesheet with local system monospace fallback"
     }
-  ],
-  "provisionalArtNotes": "All in-game pixel art is original code-authored procedural pixel art tailored to the warm twilight cozy diorama direction. Modular slot IDs allow 1-for-1 replacement with hand-painted sprite sheets in future content waves."
+  ]
 }

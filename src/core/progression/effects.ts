@@ -21,6 +21,8 @@ export interface EffectPreviewLine {
   currentDisplay: string;
   nextDisplay: string;
   deltaDisplay: string;
+  scope?: 'permanent' | 'equipment' | 'estimate';
+  sourceLabel?: string;
   isEstimate?: boolean;
 }
 
@@ -227,13 +229,17 @@ export function previewAttributeUpgrade(
           currentDisplay: `${curr.skillXp} XP`,
           nextDisplay: `${next.skillXp} XP`,
           deltaDisplay: `+${next.skillXp - curr.skillXp} XP`,
+          scope: 'permanent',
+          sourceLabel: 'Permanent',
         },
         {
           label: 'Study Multiplier',
-          context: 'Applies to all Study activities',
+          context: 'All study tasks · stacks w/ Desk & PC',
           currentDisplay: `${(currentSnap.studyYieldMultiplier * 100).toFixed(1)}%`,
           nextDisplay: `${(nextSnap.studyYieldMultiplier * 100).toFixed(1)}%`,
           deltaDisplay: `+${((nextSnap.studyYieldMultiplier - currentSnap.studyYieldMultiplier) * 100).toFixed(1)}%`,
+          scope: 'permanent',
+          sourceLabel: 'Permanent',
         },
       ];
     }
@@ -243,10 +249,12 @@ export function previewAttributeUpgrade(
       return [
         {
           label: 'Opponent Read Speed',
-          context: 'Modeled estimate across 10-hand cash matches',
+          context: '10-hand cash session estimate',
           currentDisplay: `${curr.toFixed(2)}x`,
           nextDisplay: `${next.toFixed(2)}x`,
           deltaDisplay: `+${(next - curr).toFixed(2)}x`,
+          scope: 'estimate',
+          sourceLabel: 'Permanent · Est.',
           isEstimate: true,
         },
       ];
@@ -257,10 +265,12 @@ export function previewAttributeUpgrade(
       return [
         {
           label: 'Tilt Slippage Reduction',
-          context: 'Modeled decision stability when Tilt > 30',
+          context: 'Decision stability when Tilt > 30',
           currentDisplay: `${(curr * 100).toFixed(1)}%`,
           nextDisplay: `${(next * 100).toFixed(1)}%`,
           deltaDisplay: `+${((next - curr) * 100).toFixed(1)}%`,
+          scope: 'estimate',
+          sourceLabel: 'Permanent · Est.',
           isEstimate: true,
         },
       ];
@@ -273,17 +283,21 @@ export function previewAttributeUpgrade(
       return [
         {
           label: 'Computer Strain (Study)',
-          context: 'Energy drain during Review Hand Ranges',
+          context: 'Energy drain on Review Hand Ranges',
           currentDisplay: `${curr.energyDelta} Energy`,
           nextDisplay: `${next.energyDelta} Energy`,
           deltaDisplay: `${next.energyDelta - curr.energyDelta >= 0 ? '+' : ''}${next.energyDelta - curr.energyDelta} saved`,
+          scope: 'permanent',
+          sourceLabel: 'Permanent',
         },
         {
           label: 'Bed Energy Recovery',
-          context: 'Rest on Bed total recovery',
+          context: 'Rest on Bed · stacks w/ Bed tier',
           currentDisplay: `+${currRest.energyDelta} Energy`,
           nextDisplay: `+${nextRest.energyDelta} Energy`,
           deltaDisplay: `+${nextRest.energyDelta - currRest.energyDelta} Energy`,
+          scope: 'permanent',
+          sourceLabel: 'Permanent',
         },
       ];
     }
@@ -293,10 +307,12 @@ export function previewAttributeUpgrade(
       return [
         {
           label: 'Shift Pay (Cafe Barista)',
-          context: 'Base wage + tips on full shift',
+          context: 'Base wage + tips on full shifts',
           currentDisplay: `$${(curr.wageCents / 100).toFixed(2)}`,
           nextDisplay: `$${(next.wageCents / 100).toFixed(2)}`,
           deltaDisplay: `+$${((next.wageCents - curr.wageCents) / 100).toFixed(2)}`,
+          scope: 'permanent',
+          sourceLabel: 'Permanent',
         },
       ];
     }
@@ -411,6 +427,23 @@ export function addCareerXp(
 
 export function getSkillDescription(skillId: SkillId): string {
   return SKILL_DEFS[skillId]?.context ?? '';
+}
+
+export function getSkillUnlockSummary(skillId: SkillId): string {
+  switch (skillId) {
+    case 'study_craft':
+      return 'Lv 2 unlocks Night Bookkeeping Shift ($48) & Aggression Drills.';
+    case 'bankroll_discipline':
+      return 'Trained via Pot Odds Study & Night Bookkeeping; lowers Tilt loss.';
+    case 'table_reads':
+      return 'Trained via Opponent Tells & Matches; speeds up in-match reads.';
+    case 'pressure_play':
+      return 'Trained via Aggression Drills & Matches; sharpens semi-bluff sizing.';
+    case 'live_presence':
+      return 'Trained via Barista Shifts & Live Composure; boosts Live Club Rep.';
+    case 'endurance':
+      return 'Trained via Bike Courier & Matches; reduces Focus drop at tables.';
+  }
 }
 
 export function getUsedBuildCapacity(loadout: BuildLoadout, costLookup: (id: string) => number): number {
