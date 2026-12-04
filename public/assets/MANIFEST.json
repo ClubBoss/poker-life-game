@@ -1,0 +1,21 @@
+{
+  "project": "Poker Life: Zero to Legend",
+  "version": "0.1.0",
+  "provenance": "All visual game assets in this prototype are original procedural pixel-art and vector sprites generated locally in TypeScript (src/game/assets/pixelRoomRenderer.ts and src/game/scenes/TableScene.ts) with zero external image URLs, zero copyrighted game rips, and zero third-party unlicensed audio.",
+  "audio": "Optional synthesized Web Audio tones generated locally in src/adapters/audio/soundFx.ts with user mute toggle.",
+  "fonts": [
+    {
+      "family": "Fraunces",
+      "license": "SIL Open Font License 1.1"
+    },
+    {
+      "family": "Plus Jakarta Sans",
+      "license": "SIL Open Font License 1.1"
+    },
+    {
+      "family": "JetBrains Mono",
+      "license": "SIL Open Font License 1.1"
+    }
+  ],
+  "provisionalArtNotes": "Isometric room sprites and character frames are modular, depth-sorted, code-drawn pixel art authored to match the warm twilight golden-hour diorama direction. They are clean, internally consistent provisional prototype sprites ready to be swapped 1-for-1 with bespoke pixel-art sprite sheets by slot ID."
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Poker Life: Zero to Legend",
+  "description": "A cozy mobile-first incremental poker career RPG. Manage your daily life, study, room upgrades, and tactical builds while watching deterministic automatic poker competitions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

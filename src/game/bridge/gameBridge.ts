@@ -1,0 +1,79 @@
+import type { ActivityCategory, Card, RoomSlotId, SchoolId } from '../../core/types';
+
+export interface RoomViewModel {
+  installedEquipment: Record<RoomSlotId, string>;
+  activeCategory: ActivityCategory | 'idle';
+  activeActivityId: string | null;
+  hasPendingDelivery: boolean;
+  hasOnlineCompetition: boolean;
+  reducedMotion: boolean;
+  energy: number;
+  tilt: number;
+}
+
+export interface TableSeatViewModel {
+  seatIndex: number;
+  participantId: string;
+  name: string;
+  isHero: boolean;
+  school: SchoolId;
+  stackChips: number;
+  holeCards: [Card, Card] | null;
+  isDealer: boolean;
+  isActiveActor: boolean;
+  folded: boolean;
+  lastActionLabel: string;
+}
+
+export interface TableViewModel {
+  format: 'hu' | '6max';
+  environment: 'online' | 'live';
+  handIndex: number;
+  totalHands: number;
+  potChips: number;
+  board: Card[];
+  seats: TableSeatViewModel[];
+  bannerText: string;
+  reducedMotion: boolean;
+}
+
+type Listener<T> = (payload: T) => void;
+
+export class GameBridge {
+  private roomListeners = new Set<Listener<RoomViewModel>>();
+  private tableListeners = new Set<Listener<TableViewModel>>();
+  private latestRoom: RoomViewModel | null = null;
+  private latestTable: TableViewModel | null = null;
+
+  publishRoom(vm: RoomViewModel): void {
+    this.latestRoom = vm;
+    for (const fn of this.roomListeners) {
+      fn(vm);
+    }
+  }
+
+  subscribeRoom(fn: Listener<RoomViewModel>): () => void {
+    this.roomListeners.add(fn);
+    if (this.latestRoom) fn(this.latestRoom);
+    return () => {
+      this.roomListeners.delete(fn);
+    };
+  }
+
+  publishTable(vm: TableViewModel): void {
+    this.latestTable = vm;
+    for (const fn of this.tableListeners) {
+      fn(vm);
+    }
+  }
+
+  subscribeTable(fn: Listener<TableViewModel>): () => void {
+    this.tableListeners.add(fn);
+    if (this.latestTable) fn(this.latestTable);
+    return () => {
+      this.tableListeners.delete(fn);
+    };
+  }
+}
+
+export const gameBridge = new GameBridge();
