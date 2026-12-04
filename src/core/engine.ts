@@ -12,6 +12,10 @@ import {
 } from '../content/catalogs/gameCatalog';
 import { toggleTechniqueInLoadout } from './builds/builds';
 import {
+  createInitialDiscoveryState,
+  syncDiscoveryState,
+} from './discovery/discovery';
+import {
   advanceDeliveries,
   cancelDeliveryOrder,
   equipOwnedItem,
@@ -143,6 +147,7 @@ export function createInitialGameState(
       advancedModeDefault: false,
     },
     offlineSummary: null,
+    discovery: createInitialDiscoveryState(),
   };
 }
 
@@ -193,7 +198,10 @@ function awardChapterGoals(state: GameState): GameState {
       },
     };
   }
-  return next;
+  return {
+    ...next,
+    discovery: syncDiscoveryState(next),
+  };
 }
 
 function awardDiscreteUnitsForActivity(
@@ -448,14 +456,18 @@ export function allocateAttributePoint(
   if (state.unspentAttributePoints <= 0) {
     return { state, error: 'No attribute points available yet.' };
   }
+  const next: GameState = {
+    ...state,
+    unspentAttributePoints: state.unspentAttributePoints - 1,
+    attributes: {
+      ...state.attributes,
+      [attributeId]: state.attributes[attributeId] + 1,
+    },
+  };
   return {
     state: {
-      ...state,
-      unspentAttributePoints: state.unspentAttributePoints - 1,
-      attributes: {
-        ...state.attributes,
-        [attributeId]: state.attributes[attributeId] + 1,
-      },
+      ...next,
+      discovery: syncDiscoveryState(next),
     },
   };
 }

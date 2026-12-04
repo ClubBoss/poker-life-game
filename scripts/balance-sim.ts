@@ -1,9 +1,16 @@
+import { migrateGameState } from '../src/adapters/storage/saveStorage';
 import {
   ACTIVITIES_CATALOG,
   EQUIPMENT_CATALOG,
   PROTECTED_LIVING_EXPENSES_CENTS,
 } from '../src/content/catalogs/gameCatalog';
 import { canOrderEquipment, orderEquipment } from '../src/core/delivery/delivery';
+import {
+  ALL_FEATURE_IDS,
+  setGuidanceSkipped,
+  syncDiscoveryState,
+} from '../src/core/discovery/discovery';
+import { selectPrimaryRecommendation } from '../src/core/discovery/recommendation';
 import { formatCashCents, getDiscretionaryCashCents } from '../src/core/economy/ledger';
 import {
   allocateAttributePoint,
@@ -26,6 +33,7 @@ export interface SimPathMetrics {
   reputation: number;
   studyCraftLevel: number;
   unlockedNightBookkeeping: boolean;
+  unlockedFeatureCount: number;
   firstUpgradeSec: number | null;
   firstMatchSec: number | null;
   upgradedItemsOwned: string[];
@@ -40,18 +48,25 @@ const BASE_TS = 1_765_000_000_000;
 export function runCareerSimulation(
   pathId: string,
   backgroundId: BackgroundId,
-  strategy: 'study_focus' | 'work_live_focus',
+  strategy: 'study_focus' | 'work_live_focus' | 'rest_first_skipped_guidance',
   durationSec = 1500, // 25 minutes
 ): SimPathMetrics {
   let state = createInitialGameState(backgroundId, BASE_TS, 'Alex');
   state = { ...state, careerStarted: true };
 
-  // Spend initial stat point based on strategy
-  const initAlloc = allocateAttributePoint(
-    state,
-    strategy === 'study_focus' ? 'intelligence' : 'charisma',
-  );
-  state = initAlloc.state;
+  if (strategy === 'rest_first_skipped_guidance') {
+    state = setGuidanceSkipped(state, true);
+    // Player deliberately chooses rest/meal before touching any work shift
+    const meal = startActivity(state, 'eat_home_meal', BASE_TS);
+    if (!meal.error) state = meal.state;
+  } else {
+    // Spend initial stat point based on strategy
+    const initAlloc = allocateAttributePoint(
+      state,
+      strategy === 'study_focus' ? 'intelligence' : 'charisma',
+    );
+    state = initAlloc.state;
+  }
 
   const startingCashCents = state.economy.cashCents;
   let minCashCents = startingCashCents;
@@ -64,7 +79,9 @@ export function runCareerSimulation(
   const desiredUpgrades =
     strategy === 'study_focus'
       ? ['chair_ergo', 'desk_walnut', 'pc_dual_rig', 'decor_aquarium', 'decor_trophy_stand']
-      : ['chair_ergo', 'bed_plush', 'desk_walnut', 'decor_aquarium', 'decor_trophy_stand'];
+      : strategy === 'work_live_focus'
+        ? ['chair_ergo', 'bed_plush', 'desk_walnut', 'decor_aquarium', 'decor_trophy_stand']
+        : ['chair_ergo', 'bed_plush', 'desk_walnut', 'pc_dual_rig'];
 
   for (let sec = 1; sec <= durationSec; sec += 1) {
     const nowMs = BASE_TS + sec * 1000;
@@ -106,7 +123,10 @@ export function runCareerSimulation(
         const ordered = orderEquipment(state, itemId, nowMs);
         if (!ordered.error) {
           state = ordered.state;
-          if (state.economy.cashCents < PROTECTED_LIVING_EXPENSES_CENTS && beforeCash >= PROTECTED_LIVING_EXPENSES_CENTS) {
+          if (
+            state.economy.cashCents < PROTECTED_LIVING_EXPENSES_CENTS &&
+            beforeCash >= PROTECTED_LIVING_EXPENSES_CENTS
+          ) {
             protectedReserveBreached = true;
           }
           break;
@@ -181,7 +201,7 @@ export function runCareerSimulation(
                 ? ['work_night_ledger', 'work_barista', 'study_pressure_drills', 'study_pot_odds']
                 : ['study_pressure_drills', 'study_pot_odds', 'study_table_notes', 'work_night_ledger']
             : state.story.completedStudySessions < 2
-              ? ['study_fundamentals', 'work_barista']
+              ? ['study_fundamentals', 'work_barista', 'work_courier']
               : state.story.completedWorkShifts % 3 === 2
                 ? ['study_live_etiquette', 'study_pot_odds', 'study_fundamentals']
                 : ['work_night_ledger', 'work_barista', 'work_courier'];
@@ -212,6 +232,8 @@ export function runCareerSimulation(
     }
   }
 
+  const discovery = syncDiscoveryState(state);
+
   return {
     pathId,
     backgroundId,
@@ -226,6 +248,7 @@ export function runCareerSimulation(
       { ...state, activeActivity: null, pendingCompetition: null, needs: { ...state.needs, energy: 80 } },
       'work_night_ledger',
     ).allowed,
+    unlockedFeatureCount: discovery.unlockedIds.length,
     firstUpgradeSec,
     firstMatchSec,
     upgradedItemsOwned: state.ownedItemIds.filter((id) => (EQUIPMENT_CATALOG[id]?.tier ?? 1) >= 2),
@@ -233,6 +256,132 @@ export function runCareerSimulation(
     goalsClaimed: [...state.story.claimedGoalIds],
     protectedReserveBreached,
     softlocked,
+  };
+}
+
+export function runPostLossRecoverySimulation(): {
+  ok: boolean;
+  recommendedActionId: string;
+  endingTilt: number;
+  endingCashCents: number;
+} {
+  let state = createInitialGameState('barista', BASE_TS, 'Alex');
+  state = {
+    ...state,
+    careerStarted: true,
+    ownedItemIds: [...state.ownedItemIds, 'chair_ergo'],
+    economy: { ...state.economy, cashCents: 6000, committedCents: 0 },
+    needs: { energy: 55, hunger: 65, mood: 40, focus: 45, tilt: 34 },
+    story: {
+      ...state.story,
+      mentorIntroSeen: true,
+      completedWorkShifts: 2,
+      completedStudySessions: 2,
+      completedSessionsCount: 2,
+    },
+    matchHistory: [
+      {
+        engineVersion: '1.0',
+        seed: 'sim_loss_seed',
+        venueId: 'online_micro_hu',
+        format: 'hu',
+        environment: 'online',
+        accountingType: 'cash',
+        handsPlayed: 6,
+        startingHeroChips: 100,
+        endingHeroChips: 20,
+        netChips: -80,
+        chipValueCents: 25,
+        rakeTotalChips: 4,
+        participants: [],
+        hands: [],
+        events: [],
+        techniqueTriggers: [],
+        skillXpEarned: {},
+        careerXpEarned: 10,
+        reputationDelta: 0,
+        needsDelta: {},
+      },
+    ],
+  };
+  state = { ...state, discovery: syncDiscoveryState(state) };
+  if (state.discovery && !state.discovery.seenIds.includes('character_stats')) {
+    state = {
+      ...state,
+      discovery: {
+        ...state.discovery,
+        seenIds: [...state.discovery.seenIds, 'character_stats'],
+      },
+    };
+  }
+
+  const rec = selectPrimaryRecommendation(state, BASE_TS);
+  const recommendedActionId = rec.id;
+
+  // Follow the calm recommendation (walk to clear tilt), then run 2 steady shifts
+  let nowMs = BASE_TS;
+  const sequence =
+    rec.command.type === 'start_activity'
+      ? [rec.command.activityId, 'work_barista', 'work_barista']
+      : ['rest_twilight_walk', 'work_barista', 'work_barista'];
+
+  for (const actId of sequence) {
+    const def = ACTIVITIES_CATALOG[actId]!;
+    const res = startActivity(state, actId, nowMs);
+    if (res.error) {
+      return { ok: false, recommendedActionId, endingTilt: state.needs.tilt, endingCashCents: state.economy.cashCents };
+    }
+    state = res.state;
+    nowMs += (def.durationSec + 1) * 1000;
+    state = processClockTick(state, nowMs);
+  }
+
+  return {
+    ok:
+      recommendedActionId === 'post_loss_reset' &&
+      state.needs.tilt < 20 &&
+      state.economy.cashCents >= 8500,
+    recommendedActionId,
+    endingTilt: Math.round(state.needs.tilt),
+    endingCashCents: state.economy.cashCents,
+  };
+}
+
+export function runOfflineSixHourSimulation(): {
+  ok: boolean;
+  deliveryInstalled: boolean;
+  offlineSummaryPresent: boolean;
+  endingCashCents: number;
+} {
+  let state = createInitialGameState('barista', BASE_TS, 'Alex');
+  state = { ...state, careerStarted: true };
+  const ordered = orderEquipment(state, 'chair_ergo', BASE_TS);
+  if (ordered.error) {
+    return { ok: false, deliveryInstalled: false, offlineSummaryPresent: false, endingCashCents: state.economy.cashCents };
+  }
+  const started = startActivity(ordered.state, 'work_barista', BASE_TS + 1000);
+  if (started.error) {
+    return { ok: false, deliveryInstalled: false, offlineSummaryPresent: false, endingCashCents: ordered.state.economy.cashCents };
+  }
+
+  const sixHoursLater = BASE_TS + 6 * 60 * 60 * 1000;
+  const resumed = processClockTick(started.state, sixHoursLater, {
+    recordOfflineSummaryIfSignificant: true,
+  });
+
+  const deliveryInstalled = resumed.ownedItemIds.includes('chair_ergo') && resumed.installedEquipment.chair === 'chair_ergo';
+  const offlineSummaryPresent = Boolean(resumed.offlineSummary);
+  const validNumbers =
+    Number.isFinite(resumed.economy.cashCents) &&
+    resumed.economy.cashCents >= PROTECTED_LIVING_EXPENSES_CENTS &&
+    resumed.needs.energy >= 0 &&
+    resumed.needs.energy <= 100;
+
+  return {
+    ok: deliveryInstalled && offlineSummaryPresent && validNumbers,
+    deliveryInstalled,
+    offlineSummaryPresent,
+    endingCashCents: resumed.economy.cashCents,
   };
 }
 
@@ -257,7 +406,6 @@ export function runZeroCashRecoverySimulation(): {
 
   let nowMs = BASE_TS;
   let steps = 0;
-  // Sequence: free rest -> free walk -> free meal -> free bike courier x3 -> rebuild > $50
   const plan = [
     'rest_power_nap',
     'rest_twilight_walk',
@@ -300,10 +448,11 @@ export function runV1SaveCompatibilityCheck(): {
   ok: boolean;
   schemaVersion: number;
   goalsClaimedAfterTick: string[];
+  migratedDiscoveryUnlocked: number;
 } {
-  // Simulate an older G01 v1 save snapshot with only starter items and initial goals
+  // Simulate an older G01/G02 v1 save snapshot WITHOUT the G03 discovery field
   const base = createInitialGameState('comeback', BASE_TS, 'Alex');
-  const legacyV1: GameState = {
+  const rawLegacy = {
     ...base,
     schemaVersion: SAVE_SCHEMA_VERSION,
     careerStarted: true,
@@ -315,13 +464,25 @@ export function runV1SaveCompatibilityCheck(): {
       completedWorkShifts: 2,
       completedStudySessions: 1,
     },
-  };
-  const ticked = processClockTick(legacyV1, BASE_TS + 5000);
+  } as Record<string, unknown>;
+  delete rawLegacy.discovery;
+
+  const migrated = migrateGameState(rawLegacy);
+  if (!migrated) {
+    return { ok: false, schemaVersion: 0, goalsClaimedAfterTick: [], migratedDiscoveryUnlocked: 0 };
+  }
+  const ticked = processClockTick(migrated, BASE_TS + 5000);
   const started = startActivity(ticked, 'study_pot_odds', BASE_TS + 6000);
   return {
-    ok: !started.error && ticked.schemaVersion === 1 && ticked.story.claimedGoalIds.includes('goal_first_match'),
+    ok:
+      !started.error &&
+      ticked.schemaVersion === 1 &&
+      ticked.story.claimedGoalIds.includes('goal_first_match') &&
+      Boolean(ticked.discovery?.migratedFromLegacyV1) &&
+      (ticked.discovery?.unlockedIds.length ?? 0) >= 7,
     schemaVersion: ticked.schemaVersion,
     goalsClaimedAfterTick: ticked.story.claimedGoalIds,
+    migratedDiscoveryUnlocked: ticked.discovery?.unlockedIds.length ?? 0,
   };
 }
 
@@ -333,17 +494,25 @@ const isCli =
 if (isCli) {
   const studentPath = runCareerSimulation('student_study_first', 'student', 'study_focus', 1500);
   const baristaPath = runCareerSimulation('barista_work_live', 'barista', 'work_live_focus', 1500);
+  const comebackPath = runCareerSimulation(
+    'comeback_rest_first_skipped_guidance',
+    'comeback',
+    'rest_first_skipped_guidance',
+    1500,
+  );
+  const postLoss = runPostLossRecoverySimulation();
+  const offline6h = runOfflineSixHourSimulation();
   const zeroCash = runZeroCashRecoverySimulation();
   const v1Compat = runV1SaveCompatibilityCheck();
 
-  console.log('=== Poker Life G02 Deterministic Balance Simulation (25m simulated) ===');
-  for (const m of [studentPath, baristaPath]) {
+  console.log('=== Poker Life G03 Multi-Path Deterministic Balance Simulation ===');
+  for (const m of [studentPath, baristaPath, comebackPath]) {
     console.log(
       [
-        `Path: ${m.pathId} (${m.backgroundId})`,
+        `Path: ${m.pathId} (${m.backgroundId}, ${m.simulatedMinutes}m)`,
         `  Cash: ${formatCashCents(m.startingCashCents)} -> ${formatCashCents(m.endingCashCents)} (min ${formatCashCents(m.minCashCents)})`,
         `  Career Lv ${m.careerLevel} | Rep ${m.reputation} | Study Craft Lv ${m.studyCraftLevel} | Night Bookkeeping: ${m.unlockedNightBookkeeping ? 'UNLOCKED' : 'LOCKED'}`,
-        `  First Upgrade: ${m.firstUpgradeSec !== null ? `${m.firstUpgradeSec}s` : 'none'} | First Match: ${m.firstMatchSec !== null ? `${m.firstMatchSec}s` : 'none'} | Sessions: ${m.sessionsCompleted}`,
+        `  Discovery Unlocks: ${m.unlockedFeatureCount}/${ALL_FEATURE_IDS.length} | First Upgrade: ${m.firstUpgradeSec !== null ? `${m.firstUpgradeSec}s` : 'none'} | First Match: ${m.firstMatchSec !== null ? `${m.firstMatchSec}s` : 'none'} | Sessions: ${m.sessionsCompleted}`,
         `  Upgrades Owned (${m.upgradedItemsOwned.length}): ${m.upgradedItemsOwned.join(', ')}`,
         `  Goals Claimed (${m.goalsClaimed.length}): ${m.goalsClaimed.join(', ')}`,
         `  Reserve Breached: ${m.protectedReserveBreached} | Softlocked: ${m.softlocked}`,
@@ -351,27 +520,36 @@ if (isCli) {
     );
   }
   console.log(
+    `Post-Cash-Loss Recovery: ok=${postLoss.ok}, rec=${postLoss.recommendedActionId}, endTilt=${postLoss.endingTilt}, endCash=${formatCashCents(postLoss.endingCashCents)}`,
+  );
+  console.log(
+    `6h Bounded Offline Return + Delivery: ok=${offline6h.ok}, installed=${offline6h.deliveryInstalled}, summary=${offline6h.offlineSummaryPresent}, endCash=${formatCashCents(offline6h.endingCashCents)}`,
+  );
+  console.log(
     `Zero-Cash Recovery ($0 / 6 Energy / 75 Tilt): recovered=${zeroCash.recovered}, endCash=${formatCashCents(zeroCash.endingCashCents)}, endEnergy=${zeroCash.endingEnergy}, endTilt=${zeroCash.endingTilt}`,
   );
   console.log(
-    `G01 v1 Save Compatibility: ok=${v1Compat.ok}, schema=v${v1Compat.schemaVersion}, goals=${v1Compat.goalsClaimedAfterTick.join(', ')}`,
+    `Legacy G01/G02 v1 Save Migration: ok=${v1Compat.ok}, schema=v${v1Compat.schemaVersion}, unlocked=${v1Compat.migratedDiscoveryUnlocked}, goals=${v1Compat.goalsClaimedAfterTick.join(', ')}`,
   );
 
+  const paths = [studentPath, baristaPath, comebackPath];
   const failed =
-    studentPath.softlocked ||
-    baristaPath.softlocked ||
-    studentPath.protectedReserveBreached ||
-    baristaPath.protectedReserveBreached ||
+    paths.some(
+      (p) =>
+        p.softlocked ||
+        p.protectedReserveBreached ||
+        p.firstUpgradeSec === null ||
+        p.firstMatchSec === null ||
+        p.unlockedFeatureCount < ALL_FEATURE_IDS.length,
+    ) ||
+    !postLoss.ok ||
+    !offline6h.ok ||
     !zeroCash.recovered ||
-    !v1Compat.ok ||
-    studentPath.firstUpgradeSec === null ||
-    baristaPath.firstUpgradeSec === null ||
-    studentPath.firstMatchSec === null ||
-    baristaPath.firstMatchSec === null;
+    !v1Compat.ok;
 
   if (failed) {
     console.error('Balance simulation invariant check FAILED.');
     process.exit(1);
   }
-  console.log('All balance & anti-softlock invariants PASSED.');
+  console.log('All 6 G03 multi-path balance, discovery & anti-softlock invariants PASSED.');
 }

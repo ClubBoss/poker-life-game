@@ -2,6 +2,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { lazy, Suspense, useEffect } from 'react';
 import { useGameStore } from './application/store/gameStore';
 import { BottomNav } from './ui/components/BottomNav';
+import { ProfileSettingsSheet } from './ui/components/ProfileSettingsSheet';
 import { TopStatusBar } from './ui/components/TopStatusBar';
 import { HomeScreen } from './ui/screens/HomeScreen';
 import { TitleScreen } from './ui/screens/TitleScreen';
@@ -184,6 +185,7 @@ export default function App() {
         </main>
 
         <BottomNav />
+        <ProfileSettingsSheet />
       </div>
     </div>
   );

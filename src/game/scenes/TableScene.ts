@@ -167,17 +167,17 @@ export class TableScene extends Phaser.Scene {
 
     const suit = suitLabel(card.suit);
     const txt = this.add
-      .text(x, y - (small ? 5 : 7), rankLabel(card.rank), {
+      .text(x, y - (small ? 5.5 : 7), rankLabel(card.rank), {
         fontFamily: 'JetBrains Mono, monospace',
-        fontSize: small ? '9px' : '12px',
+        fontSize: small ? '10px' : '13px',
         fontStyle: 'bold',
         color: suit.color,
       })
       .setOrigin(0.5);
     const sTxt = this.add
-      .text(x, y + (small ? 5 : 7), suit.symbol, {
+      .text(x, y + (small ? 5.5 : 7), suit.symbol, {
         fontFamily: 'Plus Jakarta Sans, sans-serif',
-        fontSize: small ? '10px' : '13px',
+        fontSize: small ? '10.5px' : '14px',
         color: suit.color,
       })
       .setOrigin(0.5);
@@ -206,7 +206,7 @@ export class TableScene extends Phaser.Scene {
     const potText = this.add
       .text(px + 6, py, `POT ${potChips} CH`, {
         fontFamily: 'JetBrains Mono, monospace',
-        fontSize: '10px',
+        fontSize: '11px',
         fontStyle: 'bold',
         color: '#F7D08A',
       })
@@ -315,13 +315,13 @@ export class TableScene extends Phaser.Scene {
       const nameTxt = this.add
         .text(textLeft, sy - 6, shortName, {
           fontFamily: 'Plus Jakarta Sans, sans-serif',
-          fontSize: '9.5px',
+          fontSize: '10.5px',
           fontStyle: 'bold',
-          color: seat.folded ? '#7E7872' : '#F5EFE6',
+          color: seat.folded ? '#8D857E' : '#F8F3EC',
         })
         .setOrigin(0, 0.5);
 
-      const stackColor = seat.folded ? '#6A6560' : seat.allIn ? '#F7D08A' : '#E8A449';
+      const stackColor = seat.folded ? '#78716A' : seat.allIn ? '#F7D08A' : '#E8A449';
       const stackLabel = seat.folded
         ? 'FOLDED'
         : seat.allIn
@@ -331,7 +331,7 @@ export class TableScene extends Phaser.Scene {
       const stackTxt = this.add
         .text(textLeft, sy + 6, stackLabel, {
           fontFamily: 'JetBrains Mono, monospace',
-          fontSize: '8.5px',
+          fontSize: '9.5px',
           fontStyle: seat.allIn ? 'bold' : 'normal',
           color: stackColor,
         })

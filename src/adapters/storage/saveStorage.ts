@@ -5,6 +5,7 @@ import {
   TECHNIQUES_CATALOG,
   VENUES_CATALOG,
 } from '../../content/catalogs/gameCatalog';
+import { FEATURE_REGISTRY, syncDiscoveryState } from '../../core/discovery/discovery';
 import {
   SAVE_SCHEMA_VERSION,
   type AttributeId,
@@ -321,6 +322,30 @@ export function isValidGameState(candidate: unknown): candidate is GameState {
   if (!s.settings || typeof s.settings !== 'object') return false;
   if (!Array.isArray(s.matchHistory)) return false;
 
+  // Optional progressive discovery state (absent on legacy G01/G02 v1 saves)
+  if (s.discovery !== undefined) {
+    const d = s.discovery;
+    if (
+      !d ||
+      typeof d !== 'object' ||
+      !Array.isArray(d.unlockedIds) ||
+      !Array.isArray(d.seenIds) ||
+      !Array.isArray(d.dismissedHintIds) ||
+      typeof d.guidanceSkipped !== 'boolean'
+    ) {
+      return false;
+    }
+    for (const id of d.unlockedIds) {
+      if (typeof id !== 'string' || !(id in FEATURE_REGISTRY)) return false;
+    }
+    for (const id of d.seenIds) {
+      if (typeof id !== 'string' || !(id in FEATURE_REGISTRY)) return false;
+    }
+    for (const hintId of d.dismissedHintIds) {
+      if (typeof hintId !== 'string') return false;
+    }
+  }
+
   return true;
 }
 
@@ -329,7 +354,10 @@ export function migrateGameState(raw: unknown): GameState | null {
     return null;
   }
   if (raw.schemaVersion === SAVE_SCHEMA_VERSION) {
-    return raw;
+    return {
+      ...raw,
+      discovery: syncDiscoveryState(raw),
+    };
   }
   // Future migrations go here cleanly by schemaVersion step.
   return null;

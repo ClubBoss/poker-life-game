@@ -1,10 +1,10 @@
 import Phaser from 'phaser';
-import { EQUIPMENT_CATALOG } from '../../content/catalogs/gameCatalog';
 import {
   ensureRoomTextures,
   resolveRoomSpriteKeys,
   type RoomSpriteSet,
 } from '../assets/pixelRoomRenderer';
+import { ROOM_SPRITE_FILES, resolveEquipmentVisual } from '../assets/spriteCatalog';
 import {
   gameBridge,
   type RoomHotspotId,
@@ -13,30 +13,6 @@ import {
 
 const STAGE_W = 576;
 const STAGE_H = 448;
-
-const SPRITE_FILES: Record<string, string> = {
-  room_shell: '/assets/sprites/room_shell.png',
-  bed_t1: '/assets/sprites/bed_t1.png',
-  bed_t2: '/assets/sprites/bed_t2.png',
-  desk_t1: '/assets/sprites/desk_t1.png',
-  desk_t2: '/assets/sprites/desk_t2.png',
-  chair_t1: '/assets/sprites/chair_t1.png',
-  chair_t2: '/assets/sprites/chair_t2.png',
-  pc_t1: '/assets/sprites/pc_t1.png',
-  pc_t2: '/assets/sprites/pc_t2.png',
-  decor_t1: '/assets/sprites/decor_t1.png',
-  decor_t2: '/assets/sprites/decor_t2.png',
-  decor_t3: '/assets/sprites/decor_t3.png',
-  parcel_box: '/assets/sprites/parcel_box.png',
-  hero_idle: '/assets/sprites/hero_idle.png',
-  hero_study: '/assets/sprites/hero_study.png',
-  hero_rest: '/assets/sprites/hero_rest.png',
-  hero_eat: '/assets/sprites/hero_eat.png',
-  vignette_courier: '/assets/sprites/vignette_courier.png',
-  vignette_barista: '/assets/sprites/vignette_barista.png',
-  vignette_office: '/assets/sprites/vignette_office.png',
-  vignette_live_club: '/assets/sprites/vignette_live_club.png',
-};
 
 interface DustMote {
   rect: Phaser.GameObjects.Rectangle;
@@ -80,6 +56,7 @@ export class RoomScene extends Phaser.Scene {
   private fallbackAccumMs = 0;
   private pulseMs = 0;
   private pulseTarget: Phaser.GameObjects.Image | null = null;
+  private baseTints = new Map<Phaser.GameObjects.Image, number | undefined>();
   private unsubscribe?: () => void;
 
   constructor() {
@@ -87,7 +64,7 @@ export class RoomScene extends Phaser.Scene {
   }
 
   preload(): void {
-    for (const [key, url] of Object.entries(SPRITE_FILES)) {
+    for (const [key, url] of Object.entries(ROOM_SPRITE_FILES)) {
       if (!this.textures.exists(key)) {
         this.load.image(key, url);
       }
@@ -190,22 +167,32 @@ export class RoomScene extends Phaser.Scene {
       .setDepth(60);
 
     // Interactive room hotspots (real command routing via gameBridge)
-    this.registerHotspot(this.bedImg, 'bed', 'Bed · Rest & Recover');
-    this.registerHotspot(this.decorImg, 'decor', 'Decor · Room Upgrades');
-    this.registerHotspot(this.deskImg, 'desk', 'Desk · Study Craft');
-    this.registerHotspot(this.pcImg, 'computer', 'Computer · Online Poker');
+    this.registerHotspot(this.bedImg, 'bed', 'Bed · Rest');
+    this.registerHotspot(this.decorImg, 'decor', 'Decor · Room Shop');
+    this.registerHotspot(this.deskImg, 'desk', 'Desk · Study');
+    this.registerHotspot(this.pcImg, 'computer', 'Rig · Online Poker');
+    this.registerHotspot(this.heroImg, 'hero', 'Alex · Condition & Meals');
 
-    // Left wooden apartment doorway interactive zone
+    // Left wooden apartment doorway interactive zone (generous touch target, zero overlap with decor)
     const doorZone = this.add
-      .zone(96, 266, 72, 130)
+      .zone(92, 266, 76, 136)
       .setDepth(58)
       .setInteractive({ useHandCursor: true });
-    doorZone.on('pointerover', () => this.showHint('Door · Work Shifts & Live Clubs', 102, 198));
+    doorZone.on('pointerover', () => this.showHint('Door · Work & Live Club', 102, 194));
     doorZone.on('pointerout', () => this.hideHint());
     doorZone.on('pointerdown', () => {
-      this.flashHotspotFeedback(102, 268);
+      this.flashHotspotFeedback(96, 268);
       gameBridge.publishHotspotSelect('door');
     });
+  }
+
+  private applyItemTint(target: Phaser.GameObjects.Image, tint?: number): void {
+    this.baseTints.set(target, tint);
+    if (tint !== undefined) {
+      target.setTint(tint);
+    } else {
+      target.clearTint();
+    }
   }
 
   private registerHotspot(
@@ -219,7 +206,9 @@ export class RoomScene extends Phaser.Scene {
       this.showHint(label, target.x, target.y - target.displayHeight * 0.72);
     });
     target.on('pointerout', () => {
-      target.clearTint();
+      const base = this.baseTints.get(target);
+      if (base !== undefined) target.setTint(base);
+      else target.clearTint();
       this.hideHint();
     });
     target.on('pointerdown', () => {
@@ -335,14 +324,6 @@ export class RoomScene extends Phaser.Scene {
     this.hotspotHint?.setVisible(false);
   }
 
-  private resolveItemTier(itemId: string): number {
-    return EQUIPMENT_CATALOG[itemId]?.tier ?? 1;
-  }
-
-  private resolveSpriteVariant(itemId: string): string {
-    return EQUIPMENT_CATALOG[itemId]?.spriteVariant ?? '';
-  }
-
   private applyViewModel(vm: RoomViewModel): void {
     if (!this.sys || !this.bedImg?.scene) {
       this.unsubscribe?.();
@@ -389,37 +370,32 @@ export class RoomScene extends Phaser.Scene {
 
     const eq = vm.installedEquipment;
 
-    // 1. Modular Furniture Textures (Tier 1 vs Tier 2/3 distinct PNGs + subtle accent polish for sidegrades)
-    const bedTier = this.resolveItemTier(eq.bed);
-    this.bedImg.setTexture(bedTier >= 2 ? 'bed_t2' : 'bed_t1');
-    this.bedImg.setPosition(366, bedTier >= 2 ? 274 : 272);
-    if (this.resolveSpriteVariant(eq.bed) === 'bed_t3') {
-      this.bedImg.setTint(0xf5e8ff);
-    } else if (!this.bedImg.input?.enabled || this.hotspotHint.visible === false) {
-      this.bedImg.clearTint();
-    }
+    // 1. Modular Furniture Textures via authoritative spriteCatalog (truthful Tier 1/2/3 mapping)
+    const bedVis = resolveEquipmentVisual(eq.bed);
+    this.bedImg.setTexture(bedVis.textureKey);
+    this.bedImg.setPosition(366, bedVis.tier >= 2 ? 274 : 272);
+    this.applyItemTint(this.bedImg, bedVis.phaserTint);
 
-    const deskTier = this.resolveItemTier(eq.desk);
-    this.deskImg.setTexture(deskTier >= 2 ? 'desk_t2' : 'desk_t1');
-    this.deskImg.setPosition(304, deskTier >= 2 ? 384 : 382);
+    const deskVis = resolveEquipmentVisual(eq.desk);
+    this.deskImg.setTexture(deskVis.textureKey);
+    this.deskImg.setPosition(304, deskVis.tier >= 2 ? 384 : 382);
+    this.applyItemTint(this.deskImg, deskVis.phaserTint);
 
-    const chairTier = this.resolveItemTier(eq.chair);
-    this.chairImg.setTexture(chairTier >= 2 ? 'chair_t2' : 'chair_t1');
-    this.chairImg.setPosition(244, chairTier >= 2 ? 348 : 344);
+    const chairVis = resolveEquipmentVisual(eq.chair);
+    this.chairImg.setTexture(chairVis.textureKey);
+    this.chairImg.setPosition(244, chairVis.tier >= 2 ? 348 : 344);
+    this.applyItemTint(this.chairImg, chairVis.phaserTint);
 
-    const pcTier = this.resolveItemTier(eq.computer);
-    this.pcImg.setTexture(pcTier >= 2 ? 'pc_t2' : 'pc_t1');
-    this.pcImg.setPosition(pcTier >= 2 ? 306 : 308, deskTier >= 2 ? 320 : 326);
+    const pcVis = resolveEquipmentVisual(eq.computer);
+    this.pcImg.setTexture(pcVis.textureKey);
+    this.pcImg.setPosition(pcVis.tier >= 2 ? 306 : 308, deskVis.tier >= 2 ? 320 : 326);
+    this.applyItemTint(this.pcImg, pcVis.phaserTint);
 
-    const decorVariant = this.resolveSpriteVariant(eq.decor);
-    const decorKey =
-      decorVariant === 'decor_t3' && this.textures.exists('decor_t3')
-        ? 'decor_t3'
-        : this.resolveItemTier(eq.decor) >= 2
-          ? 'decor_t2'
-          : 'decor_t1';
+    const decorVis = resolveEquipmentVisual(eq.decor);
+    const decorKey = this.textures.exists(decorVis.textureKey) ? decorVis.textureKey : 'decor_t1';
     this.decorImg.setTexture(decorKey);
     this.decorImg.setPosition(decorKey === 'decor_t1' ? 168 : 172, decorKey === 'decor_t2' ? 286 : 284);
+    this.applyItemTint(this.decorImg, decorVis.phaserTint);
 
     // Ambient glow matching installed decor
     if (decorKey === 'decor_t2') {

@@ -29,6 +29,9 @@ jobs:
       - name: Unit tests
         run: bun run test
 
+      - name: Balance & progression simulation
+        run: bun run balance:sim
+
       - name: Production build
         run: bun run build
 

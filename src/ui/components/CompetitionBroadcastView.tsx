@@ -1,4 +1,12 @@
-import { FastForward, Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  FastForward,
+  Pause,
+  Play,
+  RotateCcw,
+  SkipForward,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../../application/store/gameStore';
 import { NPC_CATALOG, TECHNIQUES_CATALOG, VENUES_CATALOG } from '../../content/catalogs/gameCatalog';
@@ -29,13 +37,14 @@ export function CompetitionBroadcastView({
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState<1 | 2 | 4>(2);
   const [advancedMode, setAdvancedMode] = useState(advancedDefault);
+  const [feedOpen, setFeedOpen] = useState(false);
 
   const totalEvents = result.events.length;
   const clampedIdx = Math.min(eventIdx, Math.max(0, totalEvents - 1));
   const currentEvent = result.events[clampedIdx];
   const venue = VENUES_CATALOG[result.venueId];
 
-  // Replay animation timer — strictly separate from real-time activity duration!
+  // Replay animation timer — strictly separate from real-time activity duration
   useEffect(() => {
     if (!playing || totalEvents === 0) return;
     if (clampedIdx >= totalEvents - 1) {
@@ -49,7 +58,6 @@ export function CompetitionBroadcastView({
     return () => clearTimeout(id);
   }, [playing, clampedIdx, totalEvents, speed, reducedMotion]);
 
-  // Derive current table view model strictly from the deterministic event log up to clampedIdx
   const tableViewModel = useMemo(() => {
     const handIdx = currentEvent?.handIndex ?? 1;
     const handSummary = result.hands.find((h) => h.handIndex === handIdx) ?? result.hands[0];
@@ -57,23 +65,17 @@ export function CompetitionBroadcastView({
     const foldedSet = new Set<string>();
     const allInSet = new Set<string>();
     const lastActionMap = new Map<string, string>();
-    let revealedShowdown: Record<string, [import('../../core/types').Card, import('../../core/types').Card]> | undefined;
+    let revealedShowdown:
+      | Record<string, [import('../../core/types').Card, import('../../core/types').Card]>
+      | undefined;
 
     for (let i = 0; i <= clampedIdx; i++) {
       const ev = result.events[i];
       if (!ev || ev.handIndex !== handIdx) continue;
-      if (ev.action === 'fold' && ev.actorId) {
-        foldedSet.add(ev.actorId);
-      }
-      if (ev.action === 'all_in' && ev.actorId) {
-        allInSet.add(ev.actorId);
-      }
-      if (ev.actorId) {
-        lastActionMap.set(ev.actorId, ev.action);
-      }
-      if (ev.revealedShowdownCards) {
-        revealedShowdown = ev.revealedShowdownCards;
-      }
+      if (ev.action === 'fold' && ev.actorId) foldedSet.add(ev.actorId);
+      if (ev.action === 'all_in' && ev.actorId) allInSet.add(ev.actorId);
+      if (ev.actorId) lastActionMap.set(ev.actorId, ev.action);
+      if (ev.revealedShowdownCards) revealedShowdown = ev.revealedShowdownCards;
     }
 
     const seats: TableSeatViewModel[] = result.participants.map((p) => {
@@ -83,7 +85,10 @@ export function CompetitionBroadcastView({
         : revealedShowdown?.[p.participantId] ?? null;
       const npcMeta = p.isHero ? null : NPC_CATALOG[p.participantId];
       const folded = foldedSet.has(p.participantId);
-      const isAllIn = !folded && (allInSet.has(p.participantId) || (stackNow === 0 && (currentEvent?.potAfterChips ?? 0) > 0));
+      const isAllIn =
+        !folded &&
+        (allInSet.has(p.participantId) ||
+          (stackNow === 0 && (currentEvent?.potAfterChips ?? 0) > 0));
 
       return {
         seatIndex: p.seatIndex,
@@ -115,90 +120,85 @@ export function CompetitionBroadcastView({
         ? advancedMode
           ? currentEvent.advancedText
           : currentEvent.simpleText
-        : 'Ready to deal...',
+        : 'Dealing cards...',
       reducedMotion,
     };
   }, [result, clampedIdx, currentEvent, advancedMode, reducedMotion]);
 
-  // Publish to Phaser TableScene whenever the replay frame changes
   useEffect(() => {
     gameBridge.publishTable(tableViewModel);
   }, [tableViewModel]);
 
   const recentFeed = useMemo(() => {
-    const start = Math.max(0, clampedIdx - 5);
+    const start = Math.max(0, clampedIdx - 6);
     return result.events.slice(start, clampedIdx + 1).reverse();
   }, [result.events, clampedIdx]);
 
   const sessionTakeaway = useMemo(() => {
     const wonHands = result.hands.filter((h) => h.heroNetChips > 0).length;
     const showdowns = result.hands.filter((h) => h.wentToShowdown).length;
-    const biggestWin = result.hands.reduce((best, h) => Math.max(best, h.heroNetChips), 0);
-    const biggestLoss = result.hands.reduce((worst, h) => Math.min(worst, h.heroNetChips), 0);
-    const totalTriggers = result.techniqueTriggers.reduce((sum, t) => sum + t.count, 0);
+    const totalTriggers = result.techniqueTriggers.reduce((sum, trig) => sum + trig.count, 0);
 
     if (result.netChips > 0) {
-      return `Won ${wonHands} of ${result.handsPlayed} hands (${showdowns} showdowns, best pot +${biggestWin} ch) with ${totalTriggers} build trigger${totalTriggers === 1 ? '' : 's'}.`;
+      return `Won ${wonHands} of ${result.handsPlayed} hands (${showdowns} showdowns, ${totalTriggers} habit trigger${totalTriggers === 1 ? '' : 's'}). Card runs swing both ways — stick to steady bankroll limits.`;
     }
     if (result.netChips < 0) {
-      return `Won ${wonHands} of ${result.handsPlayed} hands (${showdowns} showdowns, toughest swing ${biggestLoss} ch). Review build matchups or study ranges before the rematch.`;
+      return `Won ${wonHands} of ${result.handsPlayed} hands (${showdowns} showdowns). Short runs carry variance — cool off in your room or adjust habits before another session.`;
     }
-    return `Finished even across ${result.handsPlayed} hands (${showdowns} showdowns) with ${totalTriggers} build trigger${totalTriggers === 1 ? '' : 's'}.`;
+    return `Finished even across ${result.handsPlayed} hands (${showdowns} showdowns).`;
   }, [result]);
 
   const isReplayFinished = clampedIdx >= totalEvents - 1;
   const netCents = result.netChips * result.chipValueCents;
 
   return (
-    <div className="flex flex-col gap-3.5 pb-24">
+    <div className="flex flex-col gap-3 pb-24">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-xs text-[#E8A449] font-medium">
+          <div className="text-xs text-[#E8A449] font-semibold">
             {result.accountingType === 'practice'
-              ? 'Free Practice Replay'
+              ? 'Free Practice · Automated Hands'
               : isStillSettling
                 ? `Live Session · Settles in ${Math.max(1, Math.ceil(remainingRealMs / 1000))}s`
                 : 'Completed Cash Session'}
           </div>
-          <h2 className="text-base font-semibold text-[#F5EFE6] truncate">
+          <h2 className="text-base font-bold text-[#F5EFE6] truncate">
             {venue?.name ?? result.venueId}
           </h2>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="min-h-[44px] px-3 rounded-lg border border-[#FFE8C8]/15 text-xs font-medium text-[#F5EFE6] hover:bg-[#272432] whitespace-nowrap shrink-0"
+          className="min-h-[44px] px-3 rounded-xl border border-[#FFE8C8]/14 text-xs font-semibold text-[#F5EFE6] hover:bg-[#262235] whitespace-nowrap shrink-0"
         >
-          All Venues
+          Tables
         </button>
       </div>
 
-      {/* Phaser Competition Table Visualization */}
+      {/* Table Stage with Clear Single Headline Directly Below */}
       <div className="rounded-2xl overflow-hidden border border-[#FFE8C8]/14 bg-[#14121C] shadow-[0_12px_28px_rgba(0,0,0,0.45)]">
         <PhaserCanvasHost mode="table" testId="competition-table-canvas" />
-        <div className="px-3.5 py-2 bg-[#1A1824] border-t border-[#FFE8C8]/10 flex flex-col gap-1">
-          <div className="text-xs font-medium text-[#F5EFE6] truncate">
+        <div className="px-3.5 py-2.5 bg-[#1B1826] border-t border-[#FFE8C8]/10 flex flex-col gap-1">
+          <div className="text-sm font-semibold text-[#F5EFE6] leading-snug">
             {tableViewModel.bannerText}
           </div>
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono-nums text-[#9A9086]">
+          <div className="flex items-center justify-between text-[11px] font-mono-nums text-[#9A9086]">
             <span>
               Hand {tableViewModel.handIndex}/{Math.max(1, result.handsPlayed)}
             </span>
-            <span>
-              Event {clampedIdx + 1}/{Math.max(1, totalEvents)}
-            </span>
+            <span>Pot {tableViewModel.potChips} ch</span>
           </div>
         </div>
       </div>
 
-      {/* Replay Controls (Single compact row, independent of real-time activity timer) */}
-      <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-2.5 py-2 flex items-center justify-between gap-1.5">
+      {/* Compact Replay Controls (all >= 44px touch targets) */}
+      <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-2 py-1.5 flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => setPlaying((p) => !p)}
             aria-label={playing ? 'Pause replay' : 'Play replay'}
-            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#272434] text-[#F5EFE6] flex items-center justify-center hover:bg-[#332F44]"
+            className="min-w-[44px] min-h-[44px] rounded-lg bg-[#272434] text-[#F5EFE6] flex items-center justify-center hover:bg-[#332F44]"
           >
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
           </button>
@@ -209,7 +209,7 @@ export function CompetitionBroadcastView({
               setEventIdx((i) => Math.min(totalEvents - 1, i + 1));
             }}
             aria-label="Next event"
-            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#272434] text-[#F5EFE6] flex items-center justify-center hover:bg-[#332F44]"
+            className="min-w-[44px] min-h-[44px] rounded-lg bg-[#272434] text-[#F5EFE6] flex items-center justify-center hover:bg-[#332F44]"
           >
             <SkipForward className="w-4 h-4" />
           </button>
@@ -220,7 +220,7 @@ export function CompetitionBroadcastView({
               setPlaying(true);
             }}
             aria-label="Restart replay"
-            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#272434] text-[#B5ABA0] flex items-center justify-center hover:text-[#F5EFE6]"
+            className="min-w-[44px] min-h-[44px] rounded-lg bg-[#272434] text-[#B5ABA0] flex items-center justify-center hover:text-[#F5EFE6]"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
@@ -232,7 +232,7 @@ export function CompetitionBroadcastView({
               key={s}
               type="button"
               onClick={() => setSpeed(s)}
-              className={`min-h-[40px] px-2.5 rounded-lg text-xs font-mono-nums font-semibold ${
+              className={`min-h-[44px] min-w-[36px] px-2 rounded-lg text-xs font-mono-nums font-semibold ${
                 speed === s
                   ? 'bg-[#E8A449] text-[#14131A]'
                   : 'bg-[#272434] text-[#B5ABA0] hover:text-[#F5EFE6]'
@@ -247,7 +247,7 @@ export function CompetitionBroadcastView({
               setPlaying(false);
               setEventIdx(Math.max(0, totalEvents - 1));
             }}
-            className="min-h-[40px] px-2.5 rounded-lg border border-[#FFE8C8]/15 text-xs font-medium text-[#F5EFE6] inline-flex items-center gap-1 hover:bg-[#272434] whitespace-nowrap"
+            className="min-h-[44px] px-2.5 rounded-lg border border-[#FFE8C8]/14 text-xs font-semibold text-[#F5EFE6] inline-flex items-center gap-1 hover:bg-[#272434] whitespace-nowrap"
           >
             <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Result</span>
@@ -255,64 +255,20 @@ export function CompetitionBroadcastView({
         </div>
       </div>
 
-      {/* Simple vs Advanced Action Feed */}
-      <section className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-[#F5EFE6]">Action Feed</h3>
-          <div className="flex items-center gap-1 bg-[#14121C] p-0.5 rounded-lg border border-[#FFE8C8]/10">
-            <button
-              type="button"
-              onClick={() => setAdvancedMode(false)}
-              className={`px-2.5 py-1 text-xs rounded-md font-medium ${
-                !advancedMode ? 'bg-[#2A2736] text-[#E8A449]' : 'text-[#9A9086]'
-              }`}
-            >
-              Simple
-            </button>
-            <button
-              type="button"
-              onClick={() => setAdvancedMode(true)}
-              className={`px-2.5 py-1 text-xs rounded-md font-medium ${
-                advancedMode ? 'bg-[#2A2736] text-[#E8A449]' : 'text-[#9A9086]'
-              }`}
-            >
-              Advanced
-            </button>
-          </div>
-        </div>
-
-        <ul className="space-y-1.5 text-xs">
-          {recentFeed.map((ev, i) => (
-            <li
-              key={ev.seq}
-              className={`leading-snug ${i === 0 ? 'text-[#F5EFE6] font-medium' : 'text-[#9A9086]'}`}
-            >
-              <span className="font-mono-nums text-[#78706A] mr-1.5">H{ev.handIndex}</span>
-              <span>{advancedMode ? ev.advancedText : ev.simpleText}</span>
-              {ev.techniqueId && (
-                <span className="ml-1.5 text-[#E8A449]">
-                  [{TECHNIQUES_CATALOG[ev.techniqueId]?.name ?? ev.techniqueId}]
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {/* Settlement & Match Highlights (Visible once replay reaches end or settled) */}
+      {/* Settlement Summary */}
       {(isReplayFinished || !isStillSettling) && (
         <section
           aria-label="Session result summary"
-          className="rounded-xl bg-[#201D2A] border border-[#E8A449]/35 px-4 py-3.5 flex flex-col gap-3"
+          className="rounded-2xl bg-[#1F1C2A] border border-[#E8A449]/30 p-3.5 flex flex-col gap-2.5"
         >
           <div className="flex items-baseline justify-between gap-2">
             <div>
               <div className="text-xs text-[#B5ABA0]">
                 {result.accountingType === 'practice'
-                  ? 'Practice Summary (No Cash Risk)'
+                  ? 'Practice Result ($0 Risk)'
                   : isStillSettling
-                    ? 'Pending Real-Time Settlement'
-                    : 'Final Cash Settlement'}
+                    ? 'Pending Settlement'
+                    : 'Final Settlement'}
               </div>
               <div
                 className={`font-mono-nums text-xl font-bold mt-0.5 ${
@@ -324,73 +280,123 @@ export function CompetitionBroadcastView({
                 }`}
               >
                 {result.accountingType === 'practice'
-                  ? `${result.netChips >= 0 ? '+' : ''}${result.netChips} practice chips`
+                  ? `${result.netChips >= 0 ? '+' : ''}${result.netChips} practice ch`
                   : `${netCents >= 0 ? '+' : ''}${formatCashCents(netCents)}`}
               </div>
             </div>
             <div className="text-right text-xs font-mono-nums text-[#B5ABA0]">
               <div>
-                Chips: {result.startingHeroChips} → {result.endingHeroChips}
+                {result.startingHeroChips} → {result.endingHeroChips} ch
               </div>
-              <div>
-                Hands: {result.handsPlayed} · Rake: {result.rakeTotalChips}
-              </div>
+              <div>{result.handsPlayed} hands · 0% rake</div>
             </div>
           </div>
 
           <p className="text-xs text-[#D3C9BE] leading-snug">{sessionTakeaway}</p>
 
           {result.accountingType === 'cash' && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#B5ABA0] border-t border-[#FFE8C8]/10 pt-2">
-              <span className="text-[#7AB3E6] font-mono-nums">
-                +{result.careerXpEarned} Career XP
-              </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-nums text-[#B5ABA0] border-t border-[#FFE8C8]/10 pt-2">
+              <span className="text-[#7AB3E6]">+{result.careerXpEarned} Career XP</span>
               {result.reputationDelta > 0 && (
-                <span className="text-[#E8A449] font-mono-nums">
-                  +{result.reputationDelta} Reputation
-                </span>
+                <span className="text-[#E8A449]">+{result.reputationDelta} Rep</span>
               )}
               {result.needsDelta.tilt !== undefined && result.needsDelta.tilt !== 0 && (
-                <span className="font-mono-nums">
-                  Tilt {result.needsDelta.tilt > 0 ? `+${result.needsDelta.tilt}` : result.needsDelta.tilt}
+                <span>
+                  Tilt{' '}
+                  {result.needsDelta.tilt > 0
+                    ? `+${result.needsDelta.tilt}`
+                    : result.needsDelta.tilt}
                 </span>
               )}
             </div>
           )}
 
-          {/* Evidence-Backed Technique Highlights */}
-          <div className="border-t border-[#FFE8C8]/10 pt-2.5 flex flex-col gap-1.5">
-            <div className="text-xs font-semibold text-[#F5EFE6]">
-              Equipped Technique Highlights
-            </div>
-            {result.techniqueTriggers.length > 0 ? (
-              result.techniqueTriggers.map((trig) => (
-                <div key={trig.techniqueId} className="text-xs text-[#B5ABA0] leading-snug">
-                  <span className="text-[#E8A449] font-medium">
+          {result.techniqueTriggers.length > 0 && (
+            <div className="border-t border-[#FFE8C8]/10 pt-2 flex flex-col gap-1 text-xs text-[#B5ABA0]">
+              {result.techniqueTriggers.map((trig) => (
+                <div key={trig.techniqueId} className="leading-snug">
+                  <span className="text-[#E8A449] font-semibold">
                     {TECHNIQUES_CATALOG[trig.techniqueId]?.name ?? trig.techniqueId}
                   </span>{' '}
                   ({trig.count}x): {trig.sampleReason}
                 </div>
-              ))
-            ) : (
-              <p className="text-xs text-[#9A9086]">
-                Standard base actions covered every spot in this match — no specialized technique
-                trigger condition fired.
-              </p>
-            )}
-          </div>
+              ))}
+            </div>
+          )}
 
           <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
               onClick={onBackHome}
-              className="flex-1 min-h-[44px] rounded-lg bg-[#E8A449] text-[#14131A] text-sm font-semibold hover:bg-[#F0B35E]"
+              className="flex-1 min-h-[46px] rounded-xl bg-[#E8A449] text-[#14131A] text-sm font-bold hover:bg-[#F2B560]"
             >
-              Back to Room
+              {result.accountingType === 'cash' && result.netChips < 0
+                ? 'Cool Off in Room'
+                : 'Back to Room'}
             </button>
           </div>
         </section>
       )}
+
+      {/* Collapsible Hand Log / Action Feed (keeps table primary) */}
+      <section className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setFeedOpen((o) => !o)}
+          aria-expanded={feedOpen}
+          className="w-full min-h-[44px] px-3.5 py-2 flex items-center justify-between text-xs font-semibold text-[#F5EFE6]"
+        >
+          <span>
+            Hand Log ({clampedIdx + 1}/{Math.max(1, totalEvents)})
+          </span>
+          {feedOpen ? (
+            <ChevronUp className="w-4 h-4 text-[#9A9086]" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-[#9A9086]" aria-hidden="true" />
+          )}
+        </button>
+
+        {feedOpen && (
+          <div className="px-3.5 pb-3 pt-2 border-t border-[#FFE8C8]/8 flex flex-col gap-2">
+            <div className="flex items-center justify-end gap-1">
+              <button
+                type="button"
+                onClick={() => setAdvancedMode(false)}
+                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-medium ${
+                  !advancedMode ? 'bg-[#2B273A] text-[#E8A449]' : 'text-[#9A9086]'
+                }`}
+              >
+                Simple
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdvancedMode(true)}
+                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-medium ${
+                  advancedMode ? 'bg-[#2B273A] text-[#E8A449]' : 'text-[#9A9086]'
+                }`}
+              >
+                Advanced
+              </button>
+            </div>
+            <ul className="space-y-1.5 text-xs">
+              {recentFeed.map((ev, i) => (
+                <li
+                  key={ev.seq}
+                  className={`leading-snug ${i === 0 ? 'text-[#F5EFE6] font-medium' : 'text-[#9A9086]'}`}
+                >
+                  <span className="font-mono-nums text-[#78706A] mr-1.5">H{ev.handIndex}</span>
+                  <span>{advancedMode ? ev.advancedText : ev.simpleText}</span>
+                  {ev.techniqueId && (
+                    <span className="ml-1.5 text-[#E8A449]">
+                      [{TECHNIQUES_CATALOG[ev.techniqueId]?.name ?? ev.techniqueId}]
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

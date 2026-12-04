@@ -1,6 +1,6 @@
 import type { ActivityCategory, Card, RoomSlotId, SchoolId } from '../../core/types';
 
-export type RoomHotspotId = 'desk' | 'bed' | 'computer' | 'door' | 'decor';
+export type RoomHotspotId = 'desk' | 'bed' | 'computer' | 'door' | 'decor' | 'hero';
 
 export interface RoomViewModel {
   installedEquipment: Record<RoomSlotId, string>;

@@ -259,6 +259,27 @@ export interface SettingsState {
   advancedModeDefault: boolean;
 }
 
+export type FeatureId =
+  | 'starter_work'
+  | 'recovery_essentials'
+  | 'study_desk'
+  | 'room_shop'
+  | 'poker_practice'
+  | 'poker_cash'
+  | 'character_stats'
+  | 'tactical_build'
+  | 'world_rivals'
+  | 'activity_queue'
+  | 'advanced_tracks';
+
+export interface DiscoveryState {
+  unlockedIds: FeatureId[];
+  seenIds: FeatureId[];
+  dismissedHintIds: string[];
+  guidanceSkipped: boolean;
+  migratedFromLegacyV1?: boolean;
+}
+
 export interface GameState {
   schemaVersion: typeof SAVE_SCHEMA_VERSION;
   createdAtMs: number;
@@ -288,4 +309,5 @@ export interface GameState {
   story: StoryState;
   settings: SettingsState;
   offlineSummary: OfflineSummary | null;
+  discovery?: DiscoveryState;
 }

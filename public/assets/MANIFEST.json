@@ -1,6 +1,6 @@
 {
   "project": "Poker Life: Zero to Legend",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "shippedAssets": {
     "roomSpritesPng": {
       "manifest": "public/assets/sprites/manifest.json",
@@ -8,7 +8,13 @@
       "count": 29,
       "type": "original-build-time-pixel-art-png",
       "status": "shipped-primary",
-      "notes": "29 verified local RGBA PNG assets (isometric room shell, Tier 1 & Tier 2/3 modular furniture slots, 4 expressive protagonist poses, 4 off-home Smalltown vignettes, and 8 character portraits) loaded at runtime in Phaser RoomScene (pixelArt:true nearest-neighbor) and UI portrait components. Processed deterministically via scripts/process-sprites.mjs (flood-fill chroma-key alpha cutout + halo cleanup). Zero runtime generative APIs."
+      "tierCoverage": {
+        "tier1DedicatedSlots": ["bed", "desk", "chair", "computer", "decor"],
+        "tier2DedicatedSlots": ["bed", "desk", "chair", "computer", "decor"],
+        "tier3DedicatedSlots": ["decor"],
+        "tier3SharedTier2Silhouettes": ["bed", "desk", "chair", "computer"]
+      },
+      "notes": "29 verified local RGBA PNG assets (isometric room shell, dedicated Tier 1 & Tier 2 sprites for all 5 slots, dedicated Tier 3 decor_t3.png, 4 expressive protagonist poses, 4 off-home Smalltown vignettes, parcel box, and 8 character portraits). Mapped truthfully via src/game/assets/spriteCatalog.ts; Tier 3 bed/desk/chair/computer currently share Tier 2 silhouettes with finish differentiation. Zero runtime generative APIs."
     },
     "roomProceduralFallback": {
       "source": "src/game/assets/pixelRoomRenderer.ts",

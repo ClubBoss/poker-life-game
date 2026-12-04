@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { playUiTone } from '../../adapters/audio/soundFx';
 import { SystemClock, type Clock } from '../../adapters/clock/clock';
+import { localDiagnostics } from '../../adapters/diagnostics/localDiagnostics';
 import {
   BrowserSaveStorageAdapter,
   FutureSchemaError,
@@ -8,7 +9,13 @@ import {
   WRITER_LEASE_KEY,
   type SaveStorageAdapter,
 } from '../../adapters/storage/saveStorage';
-import { ACTIVITIES_CATALOG, EQUIPMENT_CATALOG } from '../../content/catalogs/gameCatalog';
+import { ACTIVITIES_CATALOG, EQUIPMENT_CATALOG, VENUES_CATALOG } from '../../content/catalogs/gameCatalog';
+import {
+  dismissDiscoveryHint,
+  markFeatureSeen,
+  setGuidanceSkipped,
+  syncDiscoveryState,
+} from '../../core/discovery/discovery';
 import { formatCashCents } from '../../core/economy/ledger';
 import {
   allocateAttributePoint,
@@ -27,12 +34,16 @@ import {
 import type {
   AttributeId,
   BackgroundId,
+  FeatureId,
   GameState,
   PokerSessionResult,
 } from '../../core/types';
 import { gameBridge } from '../../game/bridge/gameBridge';
 
 export type NavTab = 'home' | 'career' | 'character' | 'world';
+export type WorldSubTab = 'shop' | 'rivals' | 'journal';
+export type CareerSubTab = 'practice' | 'online' | 'live';
+export type CharacterSubTab = 'attributes' | 'skills' | 'tactics' | 'gear';
 
 export interface ActivityCompletionFeedback {
   id: string;
@@ -49,7 +60,12 @@ interface GameStoreState {
   state: GameState;
   nowMs: number;
   activeTab: NavTab;
-  worldSubTab: 'shop' | 'rivals' | 'journal' | 'settings';
+  worldSubTab: WorldSubTab;
+  careerSubTab: CareerSubTab;
+  characterSubTab: CharacterSubTab;
+  shopFocusItemId: string | null;
+  careerFocusVenueId: string | null;
+  profileSheetOpen: boolean;
   toastMessage: string | null;
   toastTone: 'info' | 'success' | 'error';
   storageWarning: string | null;
@@ -62,12 +78,23 @@ interface GameStoreState {
   init: (clock?: Clock, storage?: SaveStorageAdapter) => Promise<void>;
   tick: () => void;
   setActiveTab: (tab: NavTab) => void;
-  setWorldSubTab: (sub: 'shop' | 'rivals' | 'journal' | 'settings') => void;
+  setWorldSubTab: (sub: WorldSubTab) => void;
+  setCareerSubTab: (sub: CareerSubTab) => void;
+  setCharacterSubTab: (sub: CharacterSubTab) => void;
+  openShopFocused: (itemId?: string) => void;
+  openCareerFocused: (subTab: CareerSubTab, venueId?: string) => void;
+  openCharacterFocused: (subTab?: CharacterSubTab) => void;
+  setProfileSheetOpen: (open: boolean) => void;
+  recordHomeRendered: () => void;
   startNewCareer: (backgroundId: BackgroundId, heroName?: string) => void;
   continueCareer: () => void;
   dismissMentorIntro: () => void;
+  cmdMarkFeatureSeen: (featureId: FeatureId) => void;
+  cmdDismissDiscoveryHint: (hintId: string) => void;
+  cmdSetGuidanceSkipped: (skipped: boolean) => void;
   dismissOfflineSummary: () => void;
   dismissStorageWarning: () => void;
+  clearCompletionFeedback: () => void;
   reloadLatestFromStorage: () => Promise<void>;
   takeOverMultiTabSession: () => Promise<void>;
   cmdStartActivity: (activityId: string) => void;
@@ -130,6 +157,7 @@ function hasMeaningfulStateChange(prev: GameState, next: GameState): boolean {
     prev.activityQueue.length !== next.activityQueue.length ||
     prev.pendingCompetition?.sessionId !== next.pendingCompetition?.sessionId ||
     prev.story.claimedGoalIds.length !== next.story.claimedGoalIds.length ||
+    (prev.discovery?.unlockedIds.length ?? 0) !== (next.discovery?.unlockedIds.length ?? 0) ||
     prev.deliveries.some((d, i) => d.status !== next.deliveries[i]?.status)
   );
 }
@@ -291,6 +319,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     nowMs: Date.now(),
     activeTab: 'home',
     worldSubTab: 'shop',
+    careerSubTab: 'practice',
+    characterSubTab: 'attributes',
+    shopFocusItemId: null,
+    careerFocusVenueId: null,
+    profileSheetOpen: false,
     toastMessage: null,
     toastTone: 'info',
     storageWarning: null,
@@ -424,7 +457,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           const def = addedId ? EQUIPMENT_CATALOG[addedId] : undefined;
           const itemName = def?.name ?? 'Upgrade';
           justInstalledSlot = def?.slot ?? null;
-          toastMessage = `${itemName} arrived and was installed in your room.`;
+          toastMessage = `${itemName} installed in your room.`;
           toastTone = 'success';
           playUiTone('complete', next.settings.soundMuted);
         } else if (justSettledComp && next.lastCompletedCompetition) {
@@ -450,12 +483,27 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             energyDelta,
             timestampMs: nowMs,
           };
-          toastMessage =
-            cashDelta > 0
-              ? `${def?.name ?? 'Shift'} complete · +${formatCashCents(cashDelta)} earned.`
-              : `${def?.name ?? 'Activity'} complete — progress saved.`;
-          toastTone = 'success';
+          localDiagnostics.record('first_action_completed', nowMs, prev.activeActivity.activityId);
+          if (cashDelta > 0 || xpDelta > 0) {
+            localDiagnostics.record('first_reward_received', nowMs, prev.activeActivity.activityId);
+          }
+          // Avoid stacking a duplicate toast on Home where the integrated reward banner displays cleanly
+          if (get().activeTab !== 'home') {
+            toastMessage =
+              cashDelta > 0
+                ? `${def?.name ?? 'Shift'} complete · +${formatCashCents(cashDelta)} earned.`
+                : `${def?.name ?? 'Activity'} complete.`;
+            toastTone = 'success';
+          }
           playUiTone('earn', next.settings.soundMuted);
+        }
+
+        // Record newly unlocked discovery features in local-only diagnostics
+        const prevUnlocked = new Set(prev.discovery?.unlockedIds ?? []);
+        for (const fid of next.discovery?.unlockedIds ?? []) {
+          if (!prevUnlocked.has(fid)) {
+            localDiagnostics.record('feature_introduced', nowMs, fid);
+          }
         }
 
         if (meaningful) {
@@ -487,13 +535,136 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     setActiveTab: (tab) => {
-      playUiTone('click', get().state.settings.soundMuted);
-      set({ activeTab: tab });
+      const prev = get().state;
+      const nowMs = activeClock.now();
+      playUiTone('click', prev.settings.soundMuted);
+
+      let next = prev;
+      if (tab === 'world') {
+        next = markFeatureSeen(next, 'room_shop');
+        if (get().worldSubTab === 'rivals') {
+          next = markFeatureSeen(next, 'world_rivals');
+        }
+        localDiagnostics.record('feature_opened', nowMs, 'room_shop');
+      } else if (tab === 'career') {
+        next = markFeatureSeen(next, 'poker_practice');
+        if (next.discovery?.unlockedIds.includes('poker_cash')) {
+          next = markFeatureSeen(next, 'poker_cash');
+        }
+        localDiagnostics.record('feature_opened', nowMs, 'poker_practice');
+      } else if (tab === 'character') {
+        next = markFeatureSeen(next, 'character_stats');
+        localDiagnostics.record('feature_opened', nowMs, 'character_stats');
+      }
+
+      if (next !== prev) {
+        void persistState(next, false);
+      }
+      set({
+        activeTab: tab,
+        state: next,
+        profileSheetOpen: false,
+      });
     },
 
     setWorldSubTab: (sub) => {
+      const prev = get().state;
+      const nowMs = activeClock.now();
+      playUiTone('click', prev.settings.soundMuted);
+      let next = prev;
+      if (sub === 'shop') next = markFeatureSeen(next, 'room_shop');
+      if (sub === 'rivals') {
+        next = markFeatureSeen(next, 'world_rivals');
+        localDiagnostics.record('feature_opened', nowMs, 'world_rivals');
+      }
+      if (next !== prev) void persistState(next, false);
+      set({ worldSubTab: sub, state: next });
+    },
+
+    setCareerSubTab: (sub) => {
+      const prev = get().state;
+      playUiTone('click', prev.settings.soundMuted);
+      let next = prev;
+      if (sub === 'online' || sub === 'live') {
+        next = markFeatureSeen(next, 'poker_cash');
+      }
+      if (next !== prev) void persistState(next, false);
+      set({ careerSubTab: sub, state: next });
+    },
+
+    setCharacterSubTab: (sub) => {
+      const prev = get().state;
+      const nowMs = activeClock.now();
+      playUiTone('click', prev.settings.soundMuted);
+      let next = prev;
+      if (sub === 'tactics') {
+        next = markFeatureSeen(next, 'tactical_build');
+        localDiagnostics.record('feature_opened', nowMs, 'tactical_build');
+      }
+      if (next !== prev) void persistState(next, false);
+      set({ characterSubTab: sub, state: next });
+    },
+
+    openShopFocused: (itemId) => {
+      const prev = get().state;
+      const nowMs = activeClock.now();
+      const next = markFeatureSeen(prev, 'room_shop');
+      playUiTone('click', next.settings.soundMuted);
+      localDiagnostics.record('feature_opened', nowMs, 'room_shop');
+      if (next !== prev) void persistState(next, false);
+      set({
+        activeTab: 'world',
+        worldSubTab: 'shop',
+        shopFocusItemId: itemId ?? null,
+        profileSheetOpen: false,
+        state: next,
+      });
+    },
+
+    openCareerFocused: (subTab, venueId) => {
+      const prev = get().state;
+      const nowMs = activeClock.now();
+      let next = markFeatureSeen(prev, 'poker_practice');
+      if (subTab === 'online' || subTab === 'live') {
+        next = markFeatureSeen(next, 'poker_cash');
+      }
+      playUiTone('click', next.settings.soundMuted);
+      localDiagnostics.record('feature_opened', nowMs, subTab === 'practice' ? 'poker_practice' : 'poker_cash');
+      if (next !== prev) void persistState(next, false);
+      set({
+        activeTab: 'career',
+        careerSubTab: subTab,
+        careerFocusVenueId: venueId ?? null,
+        profileSheetOpen: false,
+        state: next,
+      });
+    },
+
+    openCharacterFocused: (subTab = 'attributes') => {
+      const prev = get().state;
+      const nowMs = activeClock.now();
+      let next = markFeatureSeen(prev, 'character_stats');
+      if (subTab === 'tactics') {
+        next = markFeatureSeen(next, 'tactical_build');
+      }
+      playUiTone('click', next.settings.soundMuted);
+      localDiagnostics.record('feature_opened', nowMs, 'character_stats');
+      if (next !== prev) void persistState(next, false);
+      set({
+        activeTab: 'character',
+        characterSubTab: subTab,
+        profileSheetOpen: false,
+        state: next,
+      });
+    },
+
+    setProfileSheetOpen: (open) => {
       playUiTone('click', get().state.settings.soundMuted);
-      set({ worldSubTab: sub });
+      set({ profileSheetOpen: open });
+    },
+
+    recordHomeRendered: () => {
+      localDiagnostics.record('actionable_home_rendered', activeClock.now());
     },
 
     startNewCareer: (backgroundId, heroName = 'Alex') => {
@@ -515,6 +686,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         state: fresh,
         nowMs,
         activeTab: 'home',
+        worldSubTab: 'shop',
+        careerSubTab: 'practice',
+        characterSubTab: 'attributes',
+        shopFocusItemId: null,
+        careerFocusVenueId: null,
+        profileSheetOpen: false,
         activeReplayResult: null,
         multiTabConflict: false,
         lastCompletionFeedback: null,
@@ -543,10 +720,48 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     dismissMentorIntro: () => {
       const prev = get().state;
-      const next: GameState = {
-        ...prev,
-        story: { ...prev.story, mentorIntroSeen: true },
-      };
+      const nowMs = activeClock.now();
+      const next = dismissDiscoveryHint(
+        {
+          ...prev,
+          story: { ...prev.story, mentorIntroSeen: true },
+        },
+        'mentor_welcome',
+      );
+      localDiagnostics.record('hint_dismissed', nowMs, 'mentor_welcome');
+      playUiTone('click', next.settings.soundMuted);
+      void persistState(next, true);
+      set({ state: next });
+    },
+
+    cmdMarkFeatureSeen: (featureId) => {
+      const prev = get().state;
+      const next = markFeatureSeen(prev, featureId);
+      if (next !== prev) {
+        void persistState(next, false);
+        set({ state: next });
+      }
+    },
+
+    cmdDismissDiscoveryHint: (hintId) => {
+      const prev = get().state;
+      const nowMs = activeClock.now();
+      let next = dismissDiscoveryHint(prev, hintId);
+      if (hintId === 'mentor_welcome') {
+        next = {
+          ...next,
+          story: { ...next.story, mentorIntroSeen: true },
+        };
+      }
+      localDiagnostics.record('hint_dismissed', nowMs, hintId);
+      playUiTone('click', next.settings.soundMuted);
+      void persistState(next, true);
+      set({ state: next });
+    },
+
+    cmdSetGuidanceSkipped: (skipped) => {
+      const prev = get().state;
+      const next = setGuidanceSkipped(prev, skipped);
       playUiTone('click', next.settings.soundMuted);
       void persistState(next, true);
       set({ state: next });
@@ -560,6 +775,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     dismissStorageWarning: () => set({ storageWarning: null }),
+
+    clearCompletionFeedback: () => set({ lastCompletionFeedback: null }),
 
     reloadLatestFromStorage: async () => {
       cancelPendingSaves();
@@ -583,10 +800,16 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({ toastMessage: res.error, toastTone: 'error' });
         return;
       }
-      playUiTone('click', res.state.settings.soundMuted);
-      publishRoomSnapshot(res.state, nowMs);
-      void persistState(res.state, true);
-      set({ state: res.state, nowMs, toastMessage: null });
+      let next: GameState = { ...res.state, discovery: syncDiscoveryState(res.state) };
+      const startedDef = ACTIVITIES_CATALOG[activityId];
+      if (startedDef?.category === 'study') {
+        next = markFeatureSeen(next, 'study_desk');
+      }
+      localDiagnostics.record('first_action_started', nowMs, activityId);
+      playUiTone('click', next.settings.soundMuted);
+      publishRoomSnapshot(next, nowMs);
+      void persistState(next, true);
+      set({ state: next, nowMs, toastMessage: null, lastCompletionFeedback: null });
     },
 
     cmdQueueActivity: (activityId) => {
@@ -597,13 +820,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({ toastMessage: res.error, toastTone: 'error' });
         return;
       }
-      playUiTone('click', res.state.settings.soundMuted);
-      publishRoomSnapshot(res.state, nowMs);
-      void persistState(res.state, false);
+      const next = markFeatureSeen(
+        { ...res.state, discovery: syncDiscoveryState(res.state) },
+        'activity_queue',
+      );
+      playUiTone('click', next.settings.soundMuted);
+      publishRoomSnapshot(next, nowMs);
+      void persistState(next, false);
       set({
-        state: res.state,
+        state: next,
         nowMs,
-        toastMessage: 'Added to your upcoming queue.',
+        toastMessage: 'Queued as your next action.',
         toastTone: 'info',
       });
     },
@@ -671,13 +898,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({ toastMessage: res.error, toastTone: 'error' });
         return;
       }
-      playUiTone('order', res.state.settings.soundMuted);
-      publishRoomSnapshot(res.state, nowMs);
-      void persistState(res.state, true);
+      const next = { ...res.state, discovery: syncDiscoveryState(res.state) };
+      playUiTone('order', next.settings.soundMuted);
+      publishRoomSnapshot(next, nowMs);
+      void persistState(next, true);
       set({
-        state: res.state,
+        state: next,
         nowMs,
-        toastMessage: `Delivery ordered — arrives in ${EQUIPMENT_CATALOG[itemId]?.deliveryDurationSec ?? 15}s.`,
+        shopFocusItemId: null,
+        toastMessage: `Ordered — arrives in ${EQUIPMENT_CATALOG[itemId]?.deliveryDurationSec ?? 15}s.`,
         toastTone: 'success',
       });
     },
@@ -729,14 +958,22 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({ toastMessage: res.error, toastTone: 'error' });
         return;
       }
-      playUiTone('card', res.state.settings.soundMuted);
-      publishRoomSnapshot(res.state, nowMs);
-      void persistState(res.state, true);
+      const next = { ...res.state, discovery: syncDiscoveryState(res.state) };
+      const venue = VENUES_CATALOG[venueId];
+      if (venue?.accountingType === 'practice') {
+        localDiagnostics.record('first_practice_started', nowMs, venueId);
+      } else {
+        localDiagnostics.record('first_cash_started', nowMs, venueId);
+      }
+      playUiTone('card', next.settings.soundMuted);
+      publishRoomSnapshot(next, nowMs);
+      void persistState(next, true);
       set({
-        state: res.state,
+        state: next,
         nowMs,
         activeTab: 'career',
-        activeReplayResult: res.state.pendingCompetition?.result ?? null,
+        careerFocusVenueId: null,
+        activeReplayResult: next.pendingCompetition?.result ?? null,
         toastMessage: null,
       });
     },
@@ -816,6 +1053,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         state: fresh,
         nowMs,
         activeTab: 'home',
+        worldSubTab: 'shop',
+        careerSubTab: 'practice',
+        characterSubTab: 'attributes',
+        shopFocusItemId: null,
+        careerFocusVenueId: null,
+        profileSheetOpen: false,
         activeReplayResult: null,
         storageWarning: null,
         multiTabConflict: false,

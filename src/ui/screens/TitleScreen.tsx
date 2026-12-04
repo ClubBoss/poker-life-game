@@ -144,7 +144,7 @@ export function TitleScreen() {
                   type="button"
                   onClick={() => setEditingName(true)}
                   aria-label="Edit player name"
-                  className="inline-flex items-center gap-1 text-xs text-[#E8A449] hover:text-[#F5EFE6] min-h-[32px] px-1.5"
+                  className="inline-flex items-center gap-1 text-xs text-[#E8A449] hover:text-[#F5EFE6] min-h-[44px] -my-2 px-2"
                 >
                   <span className="max-w-[100px] truncate">{heroName.trim() || 'Alex'}</span>
                   <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
