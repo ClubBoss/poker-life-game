@@ -1,6 +1,7 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { lazy, Suspense, useEffect } from 'react';
 import { useGameStore } from './application/store/gameStore';
+import { ActiveActivityBar } from './ui/components/ActiveActivityBar';
 import { BottomNav } from './ui/components/BottomNav';
 import { ProfileSettingsSheet } from './ui/components/ProfileSettingsSheet';
 import { TopStatusBar } from './ui/components/TopStatusBar';
@@ -87,7 +88,10 @@ export default function App() {
     <div className="min-h-dvh w-full bg-[#0E0C14] flex justify-center">
       {/* Mobile-first portrait shell with refined centered desktop stage */}
       <div className="w-full max-w-[460px] min-h-dvh bg-[#14121C] md:border-x md:border-[#FFE8C8]/10 md:shadow-[0_0_60px_rgba(0,0,0,0.6)] flex flex-col relative">
-        <TopStatusBar />
+        <div className="sticky top-0 z-30 bg-[#14121C]">
+          <TopStatusBar />
+          <ActiveActivityBar />
+        </div>
 
         {futureSchemaLocked && (
           <div

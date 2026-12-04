@@ -31,9 +31,11 @@ function summarizeSlotBonus(itemId: string): string {
 export function RoomObjectSheet({
   hotspot,
   onClose,
+  onOpenUpgrade,
 }: {
   hotspot: RoomHotspotId | null;
   onClose: () => void;
+  onOpenUpgrade?: () => void;
 }) {
   const state = useGameStore((s) => s.state);
   const cmdStartActivity = useGameStore((s) => s.cmdStartActivity);
@@ -162,7 +164,7 @@ export function RoomObjectSheet({
         title={desk?.name ?? 'Study Desk'}
         subtitle={summarizeSlotBonus(state.installedEquipment.desk)}
       >
-        {studyUnlocked ? (
+        {studyUnlocked || isBusy ? (
           renderActivityButtons([
             'study_fundamentals',
             'study_pot_odds',
@@ -175,7 +177,7 @@ export function RoomObjectSheet({
             Finish your first shift to settle into Smalltown and open your desk study drills.
           </p>
         )}
-        {shopUnlocked && (
+        {shopUnlocked ? (
           <button
             type="button"
             onClick={() => {
@@ -190,7 +192,22 @@ export function RoomObjectSheet({
             </span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
-        )}
+        ) : onOpenUpgrade ? (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenUpgrade();
+            }}
+            className="min-h-[44px] px-3.5 rounded-xl border border-[#FFE8C8]/14 text-xs font-semibold text-[#E8A449] hover:bg-[#232032] flex items-center justify-between"
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Preview Next Room Upgrade</span>
+            </span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
       </BottomSheet>
     );
   }
@@ -205,7 +222,7 @@ export function RoomObjectSheet({
         subtitle={summarizeSlotBonus(state.installedEquipment.bed)}
       >
         {renderActivityButtons(['rest_power_nap', 'rest_twilight_walk'])}
-        {shopUnlocked && (
+        {shopUnlocked ? (
           <button
             type="button"
             onClick={() => {
@@ -220,7 +237,22 @@ export function RoomObjectSheet({
             </span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
-        )}
+        ) : onOpenUpgrade ? (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenUpgrade();
+            }}
+            className="min-h-[44px] px-3.5 rounded-xl border border-[#FFE8C8]/14 text-xs font-semibold text-[#E8A449] hover:bg-[#232032] flex items-center justify-between"
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Preview Next Room Upgrade</span>
+            </span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
       </BottomSheet>
     );
   }
@@ -265,10 +297,25 @@ export function RoomObjectSheet({
             )}
           </div>
         ) : (
-          <p className="text-xs text-[#B5ABA0] leading-relaxed">
-            Finish a quick shift and study session first — Sal will open your first risk-free
-            practice table right after.
-          </p>
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-[#B5ABA0] leading-relaxed">
+              Finish a quick shift and study session first — Sal will open your first risk-free
+              practice table right after.
+            </p>
+            {onOpenUpgrade && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenUpgrade();
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#FFE8C8]/14 text-xs font-semibold text-[#E8A449] hover:bg-[#232032] flex items-center justify-between"
+              >
+                <span>Preview Room Gear Upgrades</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         )}
       </BottomSheet>
     );
@@ -299,9 +346,24 @@ export function RoomObjectSheet({
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </button>
         ) : (
-          <p className="text-xs text-[#B5ABA0] leading-relaxed">
-            Earn wages from your first shift to open the Smalltown Room Shop and upgrade your space.
-          </p>
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-[#B5ABA0] leading-relaxed">
+              Earn wages from your first shift to open the Smalltown Room Shop and order upgrades.
+            </p>
+            {onOpenUpgrade && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenUpgrade();
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#232032] hover:bg-[#2D2940] text-xs font-semibold text-[#E8A449] flex items-center justify-between"
+              >
+                <span>Preview Starter Room Upgrades</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         )}
       </BottomSheet>
     );

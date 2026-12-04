@@ -1,10 +1,11 @@
-import { RotateCcw, ShieldCheck } from 'lucide-react';
+import { FlaskConical, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { useGameStore } from '../../application/store/gameStore';
 import { STARTING_BACKGROUNDS } from '../../content/catalogs/gameCatalog';
 import { t } from '../../content/locales/en';
 import { formatCashCents, getDiscretionaryCashCents } from '../../core/economy/ledger';
 import { BottomSheet } from './BottomSheet';
+import { CompetitionPrototypeSheet } from './CompetitionPrototypeSheet';
 import { HeroPortrait } from './NpcPortrait';
 
 export function ProfileSettingsSheet() {
@@ -19,6 +20,7 @@ export function ProfileSettingsSheet() {
   const resetSave = useGameStore((s) => s.resetSave);
 
   const [confirmReset, setConfirmReset] = useState(false);
+  const [labOpen, setLabOpen] = useState(false);
 
   const bgDef = STARTING_BACKGROUNDS[state.backgroundId];
   const spendableCents = getDiscretionaryCashCents(state.economy);
@@ -30,6 +32,7 @@ export function ProfileSettingsSheet() {
   };
 
   return (
+    <>
     <BottomSheet
       open={open}
       onClose={handleClose}
@@ -112,6 +115,25 @@ export function ProfileSettingsSheet() {
         />
       </div>
 
+      {/* Isolated SIM-05 Competition R&D Lab Preview (zero Cash / zero XP / zero save mutation) */}
+      <div className="pt-2 border-t border-[#FFE8C8]/10">
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            setLabOpen(true);
+          }}
+          data-testid="open-sim05-lab"
+          className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#232032] hover:bg-[#2D2940] border border-[#E8A449]/25 text-xs font-semibold text-[#F5EFE6] flex items-center justify-between gap-2"
+        >
+          <span className="inline-flex items-center gap-2">
+            <FlaskConical className="w-3.5 h-3.5 text-[#E8A449]" aria-hidden="true" />
+            <span>Competition Lab (R&D Preview)</span>
+          </span>
+          <span className="text-[11px] font-mono-nums text-[#9A9086]">$0 · 0 XP</span>
+        </button>
+      </div>
+
       {/* Save Safety & Reset */}
       <div className="pt-2 border-t border-[#FFE8C8]/10 flex flex-col gap-2">
         <p className="text-[11px] text-[#9A9086] leading-snug">
@@ -151,6 +173,8 @@ export function ProfileSettingsSheet() {
         )}
       </div>
     </BottomSheet>
+      <CompetitionPrototypeSheet open={labOpen} onClose={() => setLabOpen(false)} />
+    </>
   );
 }
 

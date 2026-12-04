@@ -152,12 +152,13 @@ export const FEATURE_REGISTRY: Record<FeatureId, FeatureDefinition> = {
   activity_queue: {
     id: 'activity_queue',
     label: 'Next-Step Queue',
-    requires: ['study_desk'],
+    requires: ['starter_work'],
     route: 'home',
     introTitle: 'Plan ahead while busy',
     introLine: 'Queue up to 3 follow-up actions so your routine keeps flowing automatically.',
     isEarned: (s) =>
-      s.story.completedWorkShifts + s.story.completedStudySessions >= 2 ||
+      s.activeActivity !== null ||
+      s.story.completedWorkShifts + s.story.completedStudySessions >= 1 ||
       s.activityQueue.length > 0,
   },
   advanced_tracks: {

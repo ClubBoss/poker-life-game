@@ -430,3 +430,219 @@ export function selectPrimaryRecommendation(
     'rest_power_nap',
   );
 }
+
+export type BusyManagementCommand =
+  | { type: 'open_plan'; suggestedActivityId?: string }
+  | { type: 'open_upgrade'; focusItemId?: string }
+  | { type: 'open_goals' }
+  | { type: 'open_field_notes' }
+  | { type: 'open_character'; subTab: 'attributes' | 'tactics' }
+  | { type: 'review_last_match' }
+  | { type: 'watch_competition' };
+
+export interface BusyManagementOption {
+  id: string;
+  shortLabel: string;
+  title: string;
+  ctaLabel: string;
+  metaLine: string;
+  badge?: string;
+  command: BusyManagementCommand;
+}
+
+export interface BusyManagementSelection {
+  primary: BusyManagementOption;
+  alternatives: BusyManagementOption[];
+  allOptions: BusyManagementOption[];
+}
+
+function pickBestQueuedFollowup(state: GameState): string {
+  // Never recommend cash play here; suggest safe recovery, study, or steady work
+  const activeDef = state.activeActivity
+    ? ACTIVITIES_CATALOG[state.activeActivity.activityId]
+    : null;
+  const projectedEnergy =
+    state.needs.energy + (activeDef?.needsDeltaTotal.energy ?? 0);
+  const projectedHunger =
+    state.needs.hunger + (activeDef?.needsDeltaTotal.hunger ?? 0);
+  const projectedTilt =
+    state.needs.tilt + (activeDef?.needsDeltaTotal.tilt ?? 0);
+
+  if (projectedEnergy < 26) return 'rest_power_nap';
+  if (projectedHunger < 30) return 'eat_home_meal';
+  if (projectedTilt >= 38) return 'rest_twilight_walk';
+  if (state.story.completedStudySessions === 0 && activeDef?.category !== 'study') {
+    return 'study_fundamentals';
+  }
+  if (activeDef?.category === 'work') {
+    return 'study_fundamentals';
+  }
+  if (activeDef?.category === 'study') {
+    return 'work_courier';
+  }
+  return 'work_barista';
+}
+
+/**
+ * Pure busy-state management recommendation selector (G04-A3).
+ * Guarantees >= 3 usable, genuinely distinct management options while Alex is working,
+ * studying, resting, eating, or in an active competition — without ever mutating the clock
+ * or urging cash play after a loss.
+ */
+export function selectBusyManagementRecommendation(
+  state: GameState,
+  _nowMs: number,
+  options?: RecommendationOptions,
+): BusyManagementSelection {
+  const locked = Boolean(options?.futureSchemaLocked || options?.multiTabConflict);
+  const pendingComp =
+    state.pendingCompetition && !state.pendingCompetition.settled ? state.pendingCompetition : null;
+  const activeGoal = getActiveChapterGoal(state);
+  const upgradeCandidates = Object.values(EQUIPMENT_CATALOG)
+    .filter((item) => item.priceCents > 0 && !state.ownedItemIds.includes(item.id))
+    .sort((a, b) => a.tier - b.tier || a.priceCents - b.priceCents);
+  const pendingDeliveryIds = new Set(
+    state.deliveries
+      .filter((d) => d.status === 'ordered' || d.status === 'in_transit')
+      .map((d) => d.itemId),
+  );
+  const nextUpgrade =
+    upgradeCandidates.find((c) => !pendingDeliveryIds.has(c.id)) ?? upgradeCandidates[0] ?? null;
+  const spendableCents = getDiscretionaryCashCents(state.economy);
+  const canOrderUpgradeNow =
+    !locked &&
+    Boolean(nextUpgrade) &&
+    canOrderEquipment(state, nextUpgrade!.id).allowed;
+
+  const suggestedNextId = pickBestQueuedFollowup(state);
+  const suggestedNextDef = ACTIVITIES_CATALOG[suggestedNextId]!;
+
+  const queueOption: BusyManagementOption = {
+    id: 'busy_plan_next',
+    shortLabel: 'Plan',
+    title:
+      state.activityQueue.length > 0
+        ? `Manage Queue (${state.activityQueue.length}/3)`
+        : `Plan Next: ${suggestedNextDef.name}`,
+    ctaLabel:
+      state.activityQueue.length > 0
+        ? `Edit Up Next (${state.activityQueue.length}/3)`
+        : `Plan Next: ${suggestedNextDef.name}`,
+    metaLine:
+      state.activityQueue.length > 0
+        ? 'Review, remove, or replace upcoming actions'
+        : `Auto-starts next · ${suggestedNextDef.durationSec}s`,
+    badge: state.activityQueue.length > 0 ? `${state.activityQueue.length}/3` : 'Next',
+    command: { type: 'open_plan', suggestedActivityId: suggestedNextId },
+  };
+
+  const upgradeOption: BusyManagementOption = nextUpgrade
+    ? {
+        id: 'busy_upgrade_preview',
+        shortLabel: 'Upgrade',
+        title: nextUpgrade.name,
+        ctaLabel: canOrderUpgradeNow
+          ? `Order ${nextUpgrade.name} (${formatCashCents(nextUpgrade.priceCents)})`
+          : `Inspect ${nextUpgrade.name}`,
+        metaLine: canOrderUpgradeNow
+          ? `Affordable now · ${nextUpgrade.deliveryDurationSec}s delivery`
+          : pendingDeliveryIds.has(nextUpgrade.id)
+            ? 'Delivery already in transit'
+            : `${formatCashCents(spendableCents)} / ${formatCashCents(nextUpgrade.priceCents)} spare Cash`,
+        badge: canOrderUpgradeNow ? 'Ready' : undefined,
+        command: { type: 'open_upgrade', focusItemId: nextUpgrade.id },
+      }
+    : {
+        id: 'busy_upgrade_complete',
+        shortLabel: 'Room',
+        title: 'Inspect Room Gear',
+        ctaLabel: 'Compare Room Gear',
+        metaLine: 'All Smalltown upgrades owned · swap anytime',
+        command: { type: 'open_upgrade' },
+      };
+
+  const goalsOption: BusyManagementOption = {
+    id: 'busy_goals',
+    shortLabel: 'Goals',
+    title: activeGoal ? activeGoal.title : 'Chapter 1 Complete',
+    ctaLabel: activeGoal ? 'Track Chapter 1 Goals' : 'View Completed Milestones',
+    metaLine: activeGoal
+      ? `+${activeGoal.rewardCareerXp} Career XP · +${activeGoal.rewardReputation} Rep`
+      : 'All Chapter 1 milestones claimed',
+    command: { type: 'open_goals' },
+  };
+
+  const fieldNotesOption: BusyManagementOption = {
+    id: 'busy_field_notes',
+    shortLabel: 'Guide',
+    title: 'Smalltown Field Notes',
+    ctaLabel: 'Read Field Notes',
+    metaLine: 'Free player guide · $0 · 0 XP',
+    command: { type: 'open_field_notes' },
+  };
+
+  const optionsPool: BusyManagementOption[] = [];
+
+  if (pendingComp) {
+    const venue = VENUES_CATALOG[pendingComp.venueId];
+    optionsPool.push({
+      id: 'busy_watch_comp',
+      shortLabel: 'Watch',
+      title: venue?.name ?? 'Active Table',
+      ctaLabel: 'Watch Table Broadcast',
+      metaLine: 'Live hand playback · build locked until settled',
+      badge: 'Live',
+      command: { type: 'watch_competition' },
+    });
+  }
+
+  // Prioritize executable queue planning or affordable upgrade during work/study/rest
+  if (!locked && !pendingComp && canOrderUpgradeNow && state.activityQueue.length > 0) {
+    optionsPool.push(upgradeOption, queueOption, goalsOption);
+  } else if (!locked && !pendingComp) {
+    optionsPool.push(queueOption, upgradeOption, goalsOption);
+  } else {
+    // Locked safety mode or active competition: read-only inspection & goals stay fully usable
+    optionsPool.push(upgradeOption, goalsOption);
+  }
+
+  if (!locked && state.unspentAttributePoints > 0 && !pendingComp) {
+    optionsPool.push({
+      id: 'busy_spend_stat',
+      shortLabel: 'Stats',
+      title: 'Spend Attribute Point',
+      ctaLabel: `Grow Character (+${state.unspentAttributePoints} pt)`,
+      metaLine: 'Preview exact permanent gains before confirming',
+      badge: `+${state.unspentAttributePoints}`,
+      command: { type: 'open_character', subTab: 'attributes' },
+    });
+  }
+
+  if (state.lastCompletedCompetition && !pendingComp) {
+    optionsPool.push({
+      id: 'busy_review_match',
+      shortLabel: 'Replay',
+      title: 'Review Last Table Log',
+      ctaLabel: 'Review Last Match',
+      metaLine: 'Inspect hands & triggers while Alex is busy',
+      command: { type: 'review_last_match' },
+    });
+  }
+
+  optionsPool.push(fieldNotesOption);
+
+  // Deduplicate by id
+  const seen = new Set<string>();
+  const unique = optionsPool.filter((opt) => {
+    if (seen.has(opt.id)) return false;
+    seen.add(opt.id);
+    return true;
+  });
+
+  const [primary, ...rest] = unique;
+  return {
+    primary: primary ?? goalsOption,
+    alternatives: rest.slice(0, 3),
+    allOptions: unique,
+  };
+}

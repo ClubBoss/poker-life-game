@@ -5,6 +5,7 @@ import {
   type RoomSpriteSet,
 } from '../assets/pixelRoomRenderer';
 import { ROOM_SPRITE_FILES, resolveEquipmentVisual } from '../assets/spriteCatalog';
+import { isActivityOffHome } from '../../core/progression/effects';
 import {
   gameBridge,
   type RoomHotspotId,
@@ -413,33 +414,46 @@ export class RoomScene extends Phaser.Scene {
     const isNight = vm.clockHour >= 21 || vm.clockHour < 6;
     this.eveningWash.setAlpha(isNight ? 0.14 : 0);
 
-    // 2. Hero Presence vs Off-Home Vignette (NEVER show hero at home while working offsite or at live club!)
-    const isWorkingOffsite = vm.activeCategory === 'work';
+    // 2. Hero Presence vs Off-Home Camera Mode
+    // Invariant: NEVER show hero at home while working offsite, walking/eating out, or at live club.
+    // Default cameraMode === 'room' keeps the room visible & fully interactive while hero is absent.
+    const isActivityAway = vm.activeActivityId
+      ? isActivityOffHome(vm.activeActivityId)
+      : vm.activeCategory === 'work';
     const isLiveClub = vm.hasLiveCompetition;
-    const isOffHome = isWorkingOffsite || isLiveClub;
+    const isOffHome = isActivityAway || isLiveClub;
+    const showFollowVignette = isOffHome && vm.cameraMode === 'follow';
 
     if (isOffHome) {
       this.heroImg.setVisible(false);
+      this.heroImg.disableInteractive();
       this.glowScreen.setAlpha(0);
-      this.hideHint();
 
-      let vignetteKey = 'vignette_courier';
-      if (isLiveClub) {
-        vignetteKey = 'vignette_live_club';
-      } else if (vm.activeActivityId === 'work_barista') {
-        vignetteKey = 'vignette_barista';
-      } else if (vm.activeActivityId === 'work_night_ledger') {
-        vignetteKey = 'vignette_office';
+      if (showFollowVignette) {
+        this.hideHint();
+        let vignetteKey = 'vignette_courier';
+        if (isLiveClub) {
+          vignetteKey = 'vignette_live_club';
+        } else if (vm.activeActivityId === 'work_barista' || vm.activeActivityId === 'eat_cafe_lunch') {
+          vignetteKey = 'vignette_barista';
+        } else if (vm.activeActivityId === 'work_night_ledger') {
+          vignetteKey = 'vignette_office';
+        }
+
+        this.vignetteTint.setVisible(true);
+        this.vignetteFrame.setVisible(true);
+        this.vignetteImg.setTexture(vignetteKey).setVisible(true);
+      } else {
+        this.vignetteTint.setVisible(false);
+        this.vignetteFrame.setVisible(false);
+        this.vignetteImg.setVisible(false);
       }
-
-      this.vignetteTint.setVisible(true);
-      this.vignetteFrame.setVisible(true);
-      this.vignetteImg.setTexture(vignetteKey).setVisible(true);
     } else {
       this.vignetteTint.setVisible(false);
       this.vignetteFrame.setVisible(false);
       this.vignetteImg.setVisible(false);
       this.heroImg.setVisible(true);
+      this.heroImg.setInteractive({ useHandCursor: true });
 
       const isStudyOrOnline = vm.activeCategory === 'study' || vm.hasOnlineCompetition;
       if (vm.activeCategory === 'rest') {
@@ -491,7 +505,7 @@ export class RoomScene extends Phaser.Scene {
     const isNight = vm.clockHour >= 21 || vm.clockHour < 6;
     this.eveningWash.setAlpha(isNight ? 0.14 : 0);
 
-    if (resolved.vignetteKey) {
+    if (resolved.vignetteKey && vm.cameraMode === 'follow') {
       this.heroImg.setVisible(false);
       this.vignetteTint.setVisible(true);
       this.vignetteFrame.setVisible(false);
@@ -533,7 +547,11 @@ export class RoomScene extends Phaser.Scene {
     // Subtle organic motion on PNG hero & ambient glows
     if (this.usePngMode) {
       const t = this.animClockMs / 1000;
-      const isOffHome = vm.activeCategory === 'work' || vm.hasLiveCompetition;
+      const isActivityAway = vm.activeActivityId
+        ? isActivityOffHome(vm.activeActivityId)
+        : vm.activeCategory === 'work';
+      const isOffHome = isActivityAway || vm.hasLiveCompetition;
+      const showingVignette = isOffHome && vm.cameraMode === 'follow';
 
       if (!isOffHome && this.heroImg.visible) {
         const isStudyOrOnline = vm.activeCategory === 'study' || vm.hasOnlineCompetition;
@@ -553,10 +571,10 @@ export class RoomScene extends Phaser.Scene {
         this.parcelImg.y = 336 + Math.sin(t * 3.2) * 2.0;
       }
 
-      // Gentle sunbeam dust motes
+      // Gentle sunbeam dust motes remain visible whenever viewing the room (even while Alex is away)
       for (const m of this.dustMotes) {
-        m.rect.setVisible(!isOffHome);
-        if (!isOffHome) {
+        m.rect.setVisible(!showingVignette);
+        if (!showingVignette) {
           m.rect.x = m.baseX + Math.sin(t * m.speed + m.phase) * 7;
           m.rect.y = m.baseY + Math.cos(t * (m.speed * 0.8) + m.phase) * 5;
           m.rect.setAlpha(0.18 + (Math.sin(t * 1.4 + m.phase) + 1) * 0.14);

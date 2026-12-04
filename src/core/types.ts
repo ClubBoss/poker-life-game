@@ -234,12 +234,19 @@ export interface PendingCompetitionSession {
   result: PokerSessionResult;
 }
 
+export interface StoppedQueueNotice {
+  activityId: string;
+  reason: string;
+  atMs: number;
+}
+
 export interface OfflineSummary {
   fromMs: number;
   toMs: number;
   clampedElapsedMs: number;
   completedActions: { activityId: string; unitsCompleted: number; cashEarnedCents: number; careerXp: number }[];
   deliveredItemIds: string[];
+  stoppedQueueNotices?: StoppedQueueNotice[];
   acknowledged: boolean;
 }
 
@@ -303,6 +310,7 @@ export interface GameState {
   deliveries: DeliveryOrder[];
   activeActivity: ActiveActivity | null;
   activityQueue: QueuedActivityItem[];
+  stoppedQueueNotice?: StoppedQueueNotice | null;
   pendingCompetition: PendingCompetitionSession | null;
   lastCompletedCompetition: PokerSessionResult | null;
   matchHistory: PokerSessionResult[];

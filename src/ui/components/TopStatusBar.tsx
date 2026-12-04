@@ -18,7 +18,7 @@ export function TopStatusBar() {
         : 'text-[#C2B8AC]';
 
   return (
-    <header className="sticky top-0 z-30 safe-top bg-[#15131E]/95 border-b border-[#FFE8C8]/10 px-3 h-[48px] flex items-center justify-between gap-2">
+    <header className="safe-top bg-[#15131E] border-b border-[#FFE8C8]/10 px-3 h-[48px] flex items-center justify-between gap-2">
       <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"

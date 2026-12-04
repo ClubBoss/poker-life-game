@@ -33,6 +33,8 @@ import {
   addSkillXp,
   computeActivityYieldPreview,
   createActivitySnapshot,
+  getActivityLocationLabel,
+  isActivityOffHome,
 } from './progression/effects';
 import {
   SAVE_SCHEMA_VERSION,
@@ -42,6 +44,7 @@ import {
   type GameState,
   type OfflineSummary,
   type SkillId,
+  type StoppedQueueNotice,
 } from './types';
 
 export function createInitialGameState(
@@ -159,6 +162,8 @@ export function isGoalAchieved(state: GameState, goalId: string): boolean {
       return state.story.completedStudySessions >= 1;
     case 'goal_first_upgrade':
       return state.ownedItemIds.some((id) => (EQUIPMENT_CATALOG[id]?.tier ?? 1) >= 2);
+    case 'goal_steady_routine':
+      return state.story.completedWorkShifts >= 2 && state.story.completedStudySessions >= 1;
     case 'goal_first_match':
       return state.story.completedSessionsCount >= 1;
     case 'goal_study_craft_2':
@@ -167,6 +172,85 @@ export function isGoalAchieved(state: GameState, goalId: string): boolean {
       return state.matchHistory.some((m) => m.accountingType === 'cash');
     default:
       return false;
+  }
+}
+
+export interface ChapterGoalProgress {
+  goalId: string;
+  current: number;
+  target: number;
+  label: string;
+  achieved: boolean;
+  claimed: boolean;
+}
+
+export function getChapterGoalProgress(state: GameState, goalId: string): ChapterGoalProgress {
+  const claimed = state.story.claimedGoalIds.includes(goalId);
+  const achieved = claimed || isGoalAchieved(state, goalId);
+
+  switch (goalId) {
+    case 'goal_first_work': {
+      const current = Math.min(1, state.story.completedWorkShifts);
+      return { goalId, current, target: 1, label: `${current}/1 shift`, achieved, claimed };
+    }
+    case 'goal_first_study': {
+      const current = Math.min(1, state.story.completedStudySessions);
+      return { goalId, current, target: 1, label: `${current}/1 study`, achieved, claimed };
+    }
+    case 'goal_first_upgrade': {
+      const owned = state.ownedItemIds.some((id) => (EQUIPMENT_CATALOG[id]?.tier ?? 1) >= 2);
+      const pending = state.deliveries.some(
+        (d) => d.status === 'ordered' || d.status === 'in_transit',
+      );
+      return {
+        goalId,
+        current: owned ? 1 : 0,
+        target: 1,
+        label: owned ? '1/1 installed' : pending ? 'In transit' : '0/1 installed',
+        achieved,
+        claimed,
+      };
+    }
+    case 'goal_steady_routine': {
+      const shifts = Math.min(2, state.story.completedWorkShifts);
+      const studies = Math.min(1, state.story.completedStudySessions);
+      return {
+        goalId,
+        current: shifts + studies,
+        target: 3,
+        label: `${shifts}/2 shifts · ${studies}/1 study`,
+        achieved,
+        claimed,
+      };
+    }
+    case 'goal_first_match': {
+      const current = Math.min(1, state.story.completedSessionsCount);
+      return { goalId, current, target: 1, label: `${current}/1 table`, achieved, claimed };
+    }
+    case 'goal_study_craft_2': {
+      const lv = state.skills.study_craft?.level ?? 1;
+      return {
+        goalId,
+        current: Math.min(2, lv),
+        target: 2,
+        label: `Study Craft Lv ${lv}/2`,
+        achieved,
+        claimed,
+      };
+    }
+    case 'goal_smalltown_regular': {
+      const done = state.matchHistory.some((m) => m.accountingType === 'cash');
+      return {
+        goalId,
+        current: done ? 1 : 0,
+        target: 1,
+        label: done ? '1/1 cash session' : '0/1 cash session',
+        achieved,
+        claimed,
+      };
+    }
+    default:
+      return { goalId, current: 0, target: 1, label: '0/1', achieved, claimed };
   }
 }
 
@@ -378,12 +462,18 @@ export function startActivity(
     snapshot: createActivitySnapshot(state),
   };
 
+  const nextState: GameState = {
+    ...state,
+    economy: nextEconomy,
+    activeActivity,
+    stoppedQueueNotice: null,
+    lastProcessedAtMs: Math.max(state.lastProcessedAtMs, nowMs),
+  };
+
   return {
     state: {
-      ...state,
-      economy: nextEconomy,
-      activeActivity,
-      lastProcessedAtMs: Math.max(state.lastProcessedAtMs, nowMs),
+      ...nextState,
+      discovery: syncDiscoveryState(nextState),
     },
   };
 }
@@ -403,23 +493,59 @@ export function enqueueActivity(
   if (state.activityQueue.length >= MAX_ACTIVITY_QUEUE_LENGTH) {
     return {
       state,
-      error: `Queue holds up to ${MAX_ACTIVITY_QUEUE_LENGTH} planned activities.`,
+      error: `Queue is full (${MAX_ACTIVITY_QUEUE_LENGTH}/${MAX_ACTIVITY_QUEUE_LENGTH}). Replace or remove an item first.`,
     };
   }
   if (!state.activeActivity && !state.pendingCompetition) {
     return startActivity(state, activityId, nowMs);
   }
+  const nextState: GameState = {
+    ...state,
+    stoppedQueueNotice: null,
+    activityQueue: [
+      ...state.activityQueue,
+      {
+        queueId: `q_${activityId}_${nowMs}_${state.activityQueue.length}`,
+        activityId,
+        addedAtMs: nowMs,
+      },
+    ],
+  };
+  return {
+    state: {
+      ...nextState,
+      discovery: syncDiscoveryState(nextState),
+    },
+  };
+}
+
+export function replaceQueuedActivity(
+  state: GameState,
+  queueId: string,
+  newActivityId: string,
+  nowMs: number,
+): { state: GameState; error?: string } {
+  if (!Number.isFinite(nowMs)) {
+    return { state, error: 'Invalid timestamp.' };
+  }
+  const def = ACTIVITIES_CATALOG[newActivityId];
+  if (!def) return { state, error: 'Activity not found.' };
+  const reqErr = getActivityRequirementError(state, newActivityId);
+  if (reqErr) return { state, error: reqErr };
+  const idx = state.activityQueue.findIndex((q) => q.queueId === queueId);
+  if (idx < 0) return { state, error: 'Queued activity no longer exists.' };
+
+  const nextQueue = [...state.activityQueue];
+  nextQueue[idx] = {
+    queueId: `q_${newActivityId}_${nowMs}_${idx}`,
+    activityId: newActivityId,
+    addedAtMs: nowMs,
+  };
   return {
     state: {
       ...state,
-      activityQueue: [
-        ...state.activityQueue,
-        {
-          queueId: `q_${activityId}_${nowMs}_${state.activityQueue.length}`,
-          activityId,
-          addedAtMs: nowMs,
-        },
-      ],
+      stoppedQueueNotice: null,
+      activityQueue: nextQueue,
     },
   };
 }
@@ -428,6 +554,14 @@ export function removeQueuedActivity(state: GameState, queueId: string): GameSta
   return {
     ...state,
     activityQueue: state.activityQueue.filter((q) => q.queueId !== queueId),
+  };
+}
+
+export function dismissStoppedQueueNotice(state: GameState): GameState {
+  if (!state.stoppedQueueNotice) return state;
+  return {
+    ...state,
+    stoppedQueueNotice: null,
   };
 }
 
@@ -685,6 +819,7 @@ export function processClockTick(
   let cursorMs = startMs;
   const completedOfflineActions: OfflineSummary['completedActions'] = [];
   const deliveredOfflineItems: string[] = [];
+  const stoppedQueueNotices: StoppedQueueNotice[] = [];
 
   // Strict chronological event loop up to activityHorizonMs
   let safetyLoop = 0;
@@ -781,8 +916,18 @@ export function processClockTick(
       const [head, ...rest] = next.activityQueue;
       const started = startActivity({ ...next, activityQueue: rest }, head.activityId, earliestMs);
       if (started.error) {
-        // Drop unstartable queued item safely (e.g. low energy or cash) and stop queue chain
-        next = { ...next, activityQueue: rest };
+        // Drop unstartable queued item safely (e.g. low energy or cash), record truthful notice, and stop queue chain
+        const notice: StoppedQueueNotice = {
+          activityId: head.activityId,
+          reason: started.error,
+          atMs: earliestMs,
+        };
+        stoppedQueueNotices.push(notice);
+        next = {
+          ...next,
+          activityQueue: rest,
+          stoppedQueueNotice: notice,
+        };
         break;
       }
       next = started.state;
@@ -860,7 +1005,9 @@ export function processClockTick(
   if (
     options?.recordOfflineSummaryIfSignificant &&
     rawElapsedMs >= 15_000 &&
-    (completedOfflineActions.length > 0 || deliveredOfflineItems.length > 0)
+    (completedOfflineActions.length > 0 ||
+      deliveredOfflineItems.length > 0 ||
+      stoppedQueueNotices.length > 0)
   ) {
     next = {
       ...next,
@@ -870,12 +1017,164 @@ export function processClockTick(
         clampedElapsedMs,
         completedActions: completedOfflineActions,
         deliveredItemIds: deliveredOfflineItems,
+        ...(stoppedQueueNotices.length > 0 ? { stoppedQueueNotices } : {}),
         acknowledged: false,
       },
     };
   }
 
   return next;
+}
+
+export interface ActiveActivityProgressMetrics {
+  instanceId: string;
+  activityId: string;
+  name: string;
+  category: ActiveActivity['category'];
+  locationLabel: string;
+  isOffHome: boolean;
+  elapsedMs: number;
+  remainingMs: number;
+  remainingSec: number;
+  progressPct: number;
+  awardedUnits: number;
+  totalUnits: number;
+  creditedCashCents: number;
+  expectedTotalCashCents: number;
+  remainingCashCents: number;
+  creditedCareerXp: number;
+  expectedTotalCareerXp: number;
+  creditedSkillXp: number;
+  expectedTotalSkillXp: number;
+  skillId?: SkillId;
+  expectedEnergyDelta: number;
+  expectedHungerDelta: number;
+  expectedTiltDelta: number;
+}
+
+/**
+ * Pure selector computing truthful credited-so-far vs expected-total metrics for the active activity.
+ * Credited cash reconciles directly against EconomyState.ledger entries matching referenceId === activeActivity.instanceId.
+ */
+export function getActiveActivityProgressMetrics(
+  state: GameState,
+  nowMs: number,
+): ActiveActivityProgressMetrics | null {
+  const act = state.activeActivity;
+  if (!act) return null;
+  const def = ACTIVITIES_CATALOG[act.activityId];
+  if (!def) return null;
+
+  const fullPreview = computeActivityYieldPreview(act.activityId, act.snapshot);
+  const totalDurationMs = Math.max(1, act.expectedEndAtMs - act.startedAtMs);
+  const elapsedMs = Math.min(totalDurationMs, Math.max(0, nowMs - act.startedAtMs));
+  const remainingMs = Math.max(0, act.expectedEndAtMs - nowMs);
+  const progressPct = Math.min(100, Math.round((elapsedMs / totalDurationMs) * 100));
+
+  const creditedCashCents = state.economy.ledger
+    .filter((entry) => entry.kind === 'work_wage' && entry.referenceId === act.instanceId)
+    .reduce((sum, entry) => sum + entry.deltaCents, 0);
+
+  const creditedCareerXp = Math.round((fullPreview.careerXp * act.awardedUnits) / act.totalUnits);
+  const creditedSkillXp = Math.round((fullPreview.skillXp * act.awardedUnits) / act.totalUnits);
+
+  return {
+    instanceId: act.instanceId,
+    activityId: act.activityId,
+    name: def.name,
+    category: act.category,
+    locationLabel: getActivityLocationLabel(act.activityId),
+    isOffHome: isActivityOffHome(act.activityId),
+    elapsedMs,
+    remainingMs,
+    remainingSec: Math.ceil(remainingMs / 1000),
+    progressPct,
+    awardedUnits: act.awardedUnits,
+    totalUnits: act.totalUnits,
+    creditedCashCents,
+    expectedTotalCashCents: fullPreview.wageCents,
+    remainingCashCents: Math.max(0, fullPreview.wageCents - creditedCashCents),
+    creditedCareerXp,
+    expectedTotalCareerXp: fullPreview.careerXp,
+    creditedSkillXp,
+    expectedTotalSkillXp: fullPreview.skillXp,
+    skillId: def.skillId,
+    expectedEnergyDelta: fullPreview.energyDelta,
+    expectedHungerDelta: def.needsDeltaTotal.hunger ?? 0,
+    expectedTiltDelta: fullPreview.tiltDelta,
+  };
+}
+
+export interface CompletedActivityReceipt {
+  instanceId: string;
+  activityId: string;
+  title: string;
+  cashEarnedCents: number;
+  careerXpEarned: number;
+  skillXpEarned: number;
+  skillName?: string;
+  endedEarly: boolean;
+  unitsCompleted: number;
+  totalUnits: number;
+  nextStartedActivityId: string | null;
+  nextStartedActivityName: string | null;
+  completedAtMs: number;
+}
+
+/**
+ * Pure receipt builder reconciling a finished (or stopped) activity directly against the ledger & snapshot.
+ * Works accurately even when a queued next activity auto-starts in the same clock tick.
+ */
+export function getCompletedActivityReceipt(
+  prevState: GameState,
+  nextState: GameState,
+  completedAtMs: number,
+  endedEarly = false,
+): CompletedActivityReceipt | null {
+  const prevAct = prevState.activeActivity;
+  if (!prevAct) return null;
+  const stillSame = nextState.activeActivity?.instanceId === prevAct.instanceId;
+  if (stillSame) return null;
+
+  const def = ACTIVITIES_CATALOG[prevAct.activityId];
+  if (!def) return null;
+
+  const fullPreview = computeActivityYieldPreview(prevAct.activityId, prevAct.snapshot);
+  const creditedCashCents = nextState.economy.ledger
+    .filter((entry) => entry.kind === 'work_wage' && entry.referenceId === prevAct.instanceId)
+    .reduce((sum, entry) => sum + entry.deltaCents, 0);
+
+  let unitsCompleted = prevAct.totalUnits;
+  if (endedEarly) {
+    const totalDuration = Math.max(1, prevAct.expectedEndAtMs - prevAct.startedAtMs);
+    const elapsed = Math.min(totalDuration, Math.max(0, completedAtMs - prevAct.startedAtMs));
+    unitsCompleted = Math.max(
+      prevAct.awardedUnits,
+      Math.floor((elapsed / totalDuration) * prevAct.totalUnits),
+    );
+  }
+
+  const careerXpEarned = Math.round((fullPreview.careerXp * unitsCompleted) / prevAct.totalUnits);
+  const skillXpEarned = Math.round((fullPreview.skillXp * unitsCompleted) / prevAct.totalUnits);
+  const nextActDef = nextState.activeActivity
+    ? ACTIVITIES_CATALOG[nextState.activeActivity.activityId]
+    : null;
+
+  return {
+    instanceId: prevAct.instanceId,
+    activityId: prevAct.activityId,
+    title: endedEarly ? `${def.name} (Stopped Early)` : def.name,
+    cashEarnedCents: creditedCashCents,
+    careerXpEarned,
+    skillXpEarned,
+    skillName: def.skillId ? SKILL_DEFS[def.skillId]?.name : undefined,
+    endedEarly,
+    unitsCompleted,
+    totalUnits: prevAct.totalUnits,
+    nextStartedActivityId: nextState.activeActivity?.activityId ?? null,
+    nextStartedActivityName: nextActDef?.name ?? null,
+    completedAtMs,
+  };
 }
 
 export { orderEquipment, cancelDeliveryOrder, equipOwnedItem, toggleTechniqueInLoadout };

@@ -22,15 +22,19 @@ import {
   cancelActiveActivity,
   cancelDeliveryOrder,
   createInitialGameState,
+  dismissStoppedQueueNotice,
   enqueueActivity,
   equipOwnedItem,
+  getCompletedActivityReceipt,
   orderEquipment,
   processClockTick,
   removeQueuedActivity,
+  replaceQueuedActivity,
   startActivity,
   startCompetitionSession,
   toggleTechniqueInLoadout,
 } from '../../core/engine';
+import { isActivityOffHome } from '../../core/progression/effects';
 import type {
   AttributeId,
   BackgroundId,
@@ -38,7 +42,7 @@ import type {
   GameState,
   PokerSessionResult,
 } from '../../core/types';
-import { gameBridge } from '../../game/bridge/gameBridge';
+import { gameBridge, type RoomCameraMode } from '../../game/bridge/gameBridge';
 
 export type NavTab = 'home' | 'career' | 'character' | 'world';
 export type WorldSubTab = 'shop' | 'rivals' | 'journal';
@@ -51,7 +55,20 @@ export interface ActivityCompletionFeedback {
   category: string;
   cashDeltaCents: number;
   careerXpDelta: number;
+  skillXpDelta: number;
+  skillName?: string;
   energyDelta: number;
+  endedEarly: boolean;
+  unitsCompleted: number;
+  totalUnits: number;
+  nextStartedActivityName: string | null;
+  timestampMs: number;
+}
+
+export interface InstalledItemFeedback {
+  itemId: string;
+  itemName: string;
+  slot: string;
   timestampMs: number;
 }
 
@@ -65,6 +82,7 @@ interface GameStoreState {
   characterSubTab: CharacterSubTab;
   shopFocusItemId: string | null;
   careerFocusVenueId: string | null;
+  roomCameraMode: RoomCameraMode;
   profileSheetOpen: boolean;
   toastMessage: string | null;
   toastTone: 'info' | 'success' | 'error';
@@ -72,6 +90,7 @@ interface GameStoreState {
   multiTabConflict: boolean;
   futureSchemaLocked: boolean;
   lastCompletionFeedback: ActivityCompletionFeedback | null;
+  lastInstalledFeedback: InstalledItemFeedback | null;
   activeReplayResult: PokerSessionResult | null;
 
   // Actions
@@ -81,6 +100,7 @@ interface GameStoreState {
   setWorldSubTab: (sub: WorldSubTab) => void;
   setCareerSubTab: (sub: CareerSubTab) => void;
   setCharacterSubTab: (sub: CharacterSubTab) => void;
+  setRoomCameraMode: (mode: RoomCameraMode) => void;
   openShopFocused: (itemId?: string) => void;
   openCareerFocused: (subTab: CareerSubTab, venueId?: string) => void;
   openCharacterFocused: (subTab?: CharacterSubTab) => void;
@@ -94,11 +114,14 @@ interface GameStoreState {
   cmdSetGuidanceSkipped: (skipped: boolean) => void;
   dismissOfflineSummary: () => void;
   dismissStorageWarning: () => void;
+  cmdDismissStoppedQueueNotice: () => void;
   clearCompletionFeedback: () => void;
+  clearInstalledFeedback: () => void;
   reloadLatestFromStorage: () => Promise<void>;
   takeOverMultiTabSession: () => Promise<void>;
   cmdStartActivity: (activityId: string) => void;
   cmdQueueActivity: (activityId: string) => void;
+  cmdReplaceQueuedActivity: (queueId: string, newActivityId: string) => void;
   cmdRemoveQueuedActivity: (queueId: string) => void;
   cmdCancelActivity: () => void;
   cmdAllocateAttribute: (attributeId: AttributeId) => void;
@@ -162,7 +185,12 @@ function hasMeaningfulStateChange(prev: GameState, next: GameState): boolean {
   );
 }
 
-function publishRoomSnapshot(state: GameState, nowMs: number, justInstalledSlot?: string | null): void {
+function publishRoomSnapshot(
+  state: GameState,
+  nowMs: number,
+  justInstalledSlot?: string | null,
+  cameraMode: RoomCameraMode = 'room',
+): void {
   const hasPendingDelivery = state.deliveries.some(
     (d) => d.status === 'ordered' || d.status === 'in_transit',
   );
@@ -183,6 +211,7 @@ function publishRoomSnapshot(state: GameState, nowMs: number, justInstalledSlot?
     installedEquipment: { ...state.installedEquipment },
     activeCategory,
     activeActivityId: state.activeActivity?.activityId ?? null,
+    cameraMode,
     hasPendingDelivery,
     hasOnlineCompetition,
     hasLiveCompetition,
@@ -323,6 +352,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     characterSubTab: 'attributes',
     shopFocusItemId: null,
     careerFocusVenueId: null,
+    roomCameraMode: 'room',
     profileSheetOpen: false,
     toastMessage: null,
     toastTone: 'info',
@@ -330,6 +360,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     multiTabConflict: false,
     futureSchemaLocked: false,
     lastCompletionFeedback: null,
+    lastInstalledFeedback: null,
     activeReplayResult: null,
 
     init: async (clock, storage) => {
@@ -445,54 +476,83 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         const nextInstalledCount = next.ownedItemIds.length;
         const justSettledComp =
           prev.pendingCompetition !== null && next.pendingCompetition === null;
-        const justFinishedAct = prev.activeActivity !== null && next.activeActivity === null;
+        const completedReceipt = getCompletedActivityReceipt(prev, next, nowMs, false);
+
+        const nextIsOffHome =
+          (next.activeActivity ? isActivityOffHome(next.activeActivity.activityId) : false) ||
+          Boolean(
+            next.pendingCompetition &&
+              !next.pendingCompetition.settled &&
+              next.pendingCompetition.result.environment === 'live',
+          );
+        const nextCameraMode: RoomCameraMode = nextIsOffHome ? get().roomCameraMode : 'room';
 
         let toastMessage = get().toastMessage;
         let toastTone = get().toastTone;
         let justInstalledSlot: string | null = null;
         let lastCompletionFeedback = get().lastCompletionFeedback;
+        let lastInstalledFeedback = get().lastInstalledFeedback;
 
         if (nextInstalledCount > prevInstalledCount) {
           const addedId = next.ownedItemIds.find((id) => !prev.ownedItemIds.includes(id));
           const def = addedId ? EQUIPMENT_CATALOG[addedId] : undefined;
           const itemName = def?.name ?? 'Upgrade';
           justInstalledSlot = def?.slot ?? null;
+          lastInstalledFeedback = {
+            itemId: addedId ?? 'upgrade',
+            itemName,
+            slot: def?.slot ?? 'room',
+            timestampMs: nowMs,
+          };
           toastMessage = `${itemName} installed in your room.`;
           toastTone = 'success';
           playUiTone('complete', next.settings.soundMuted);
-        } else if (justSettledComp && next.lastCompletedCompetition) {
-          const netCents = next.lastCompletedCompetition.netChips * next.lastCompletedCompetition.chipValueCents;
+        }
+
+        if (justSettledComp && next.lastCompletedCompetition) {
+          const netCents =
+            next.lastCompletedCompetition.netChips * next.lastCompletedCompetition.chipValueCents;
           toastMessage =
             next.lastCompletedCompetition.accountingType === 'practice'
               ? 'Practice sparring finished — hand log ready.'
               : `Session settled (${netCents >= 0 ? '+' : ''}${formatCashCents(netCents)}).`;
           toastTone = 'success';
           playUiTone('complete', next.settings.soundMuted);
-        } else if (justFinishedAct && prev.activeActivity) {
-          const def = ACTIVITIES_CATALOG[prev.activeActivity.activityId];
-          const cashDelta = next.economy.cashCents - prev.economy.cashCents;
+        }
+
+        if (completedReceipt && prev.activeActivity) {
           const energyDelta = Math.round(next.needs.energy - prev.needs.energy);
-          const xpDelta =
-            (next.careerLevel - prev.careerLevel) * 100 + (next.careerXp - prev.careerXp);
           lastCompletionFeedback = {
-            id: prev.activeActivity.instanceId,
-            activityName: def?.name ?? 'Activity',
+            id: completedReceipt.instanceId,
+            activityName: completedReceipt.title,
             category: prev.activeActivity.category,
-            cashDeltaCents: cashDelta,
-            careerXpDelta: Math.max(0, xpDelta),
+            cashDeltaCents: completedReceipt.cashEarnedCents,
+            careerXpDelta: completedReceipt.careerXpEarned,
+            skillXpDelta: completedReceipt.skillXpEarned,
+            skillName: completedReceipt.skillName,
             energyDelta,
+            endedEarly: false,
+            unitsCompleted: completedReceipt.unitsCompleted,
+            totalUnits: completedReceipt.totalUnits,
+            nextStartedActivityName: completedReceipt.nextStartedActivityName,
             timestampMs: nowMs,
           };
           localDiagnostics.record('first_action_completed', nowMs, prev.activeActivity.activityId);
-          if (cashDelta > 0 || xpDelta > 0) {
+          if (completedReceipt.cashEarnedCents > 0 || completedReceipt.careerXpEarned > 0) {
             localDiagnostics.record('first_reward_received', nowMs, prev.activeActivity.activityId);
           }
-          // Avoid stacking a duplicate toast on Home where the integrated reward banner displays cleanly
-          if (get().activeTab !== 'home') {
-            toastMessage =
-              cashDelta > 0
-                ? `${def?.name ?? 'Shift'} complete · +${formatCashCents(cashDelta)} earned.`
-                : `${def?.name ?? 'Activity'} complete.`;
+          // Single coalesced toast when away from Home (Home shows integrated completion receipt)
+          if (get().activeTab !== 'home' && nextInstalledCount === prevInstalledCount) {
+            const rewardStr =
+              completedReceipt.cashEarnedCents > 0
+                ? `+${formatCashCents(completedReceipt.cashEarnedCents)}`
+                : completedReceipt.skillXpEarned > 0
+                  ? `+${completedReceipt.skillXpEarned} XP`
+                  : 'Done';
+            const nextSuffix = completedReceipt.nextStartedActivityName
+              ? ` · Up next: ${completedReceipt.nextStartedActivityName}`
+              : '';
+            toastMessage = `${completedReceipt.title} complete (${rewardStr})${nextSuffix}`;
             toastTone = 'success';
           }
           playUiTone('earn', next.settings.soundMuted);
@@ -506,8 +566,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           }
         }
 
-        if (meaningful) {
-          publishRoomSnapshot(next, nowMs, justInstalledSlot);
+        if (meaningful || nextCameraMode !== get().roomCameraMode) {
+          publishRoomSnapshot(next, nowMs, justInstalledSlot, nextCameraMode);
           void persistState(next, justSettledComp || nextInstalledCount > prevInstalledCount);
         } else if (next.activeActivity && nowMs - lastSavedAtMs >= 10_000) {
           // Periodic checkpoint during long activities without hammering disk every 500ms
@@ -517,11 +577,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({
           state: next,
           nowMs,
+          roomCameraMode: nextCameraMode,
           toastMessage,
           toastTone,
           lastCompletionFeedback,
+          lastInstalledFeedback,
           activeReplayResult:
-            justSettledComp && next.lastCompletedCompetition
+            justSettledComp && next.lastCompletedCompetition && get().activeTab === 'career'
               ? next.lastCompletedCompetition
               : get().activeReplayResult,
         });
@@ -603,6 +665,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       if (next !== prev) void persistState(next, false);
       set({ characterSubTab: sub, state: next });
+    },
+
+    setRoomCameraMode: (mode) => {
+      const state = get().state;
+      const nowMs = activeClock.now();
+      playUiTone('click', state.settings.soundMuted);
+      // Pure view toggle: never mutates GameState, clock, RNG, or ledger
+      publishRoomSnapshot(state, nowMs, null, mode);
+      set({ roomCameraMode: mode });
     },
 
     openShopFocused: (itemId) => {
@@ -691,12 +762,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         characterSubTab: 'attributes',
         shopFocusItemId: null,
         careerFocusVenueId: null,
+        roomCameraMode: 'room',
         profileSheetOpen: false,
         activeReplayResult: null,
         multiTabConflict: false,
         lastCompletionFeedback: null,
+        lastInstalledFeedback: null,
       });
-      publishRoomSnapshot(fresh, nowMs);
+      publishRoomSnapshot(fresh, nowMs, null, 'room');
       void persistState(fresh, true);
     },
 
@@ -776,7 +849,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     dismissStorageWarning: () => set({ storageWarning: null }),
 
+    cmdDismissStoppedQueueNotice: () => {
+      const next = dismissStoppedQueueNotice(get().state);
+      if (next !== get().state) {
+        void persistState(next, false);
+        set({ state: next });
+      }
+    },
+
     clearCompletionFeedback: () => set({ lastCompletionFeedback: null }),
+
+    clearInstalledFeedback: () => set({ lastInstalledFeedback: null }),
 
     reloadLatestFromStorage: async () => {
       cancelPendingSaves();
@@ -793,6 +876,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     cmdStartActivity: (activityId) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) {
+        set({ toastMessage: 'Saving is paused. Resolve the safety banner above first.', toastTone: 'error' });
+        return;
+      }
       const nowMs = activeClock.now();
       const res = startActivity(get().state, activityId, nowMs);
       if (res.error) {
@@ -807,12 +894,23 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       localDiagnostics.record('first_action_started', nowMs, activityId);
       playUiTone('click', next.settings.soundMuted);
-      publishRoomSnapshot(next, nowMs);
+      // G04-A1: Stay in your room by default when Alex leaves for work!
+      publishRoomSnapshot(next, nowMs, null, 'room');
       void persistState(next, true);
-      set({ state: next, nowMs, toastMessage: null, lastCompletionFeedback: null });
+      set({
+        state: next,
+        nowMs,
+        roomCameraMode: 'room',
+        toastMessage: null,
+        lastCompletionFeedback: null,
+      });
     },
 
     cmdQueueActivity: (activityId) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) {
+        set({ toastMessage: 'Saving is paused. Resolve the safety banner above first.', toastTone: 'error' });
+        return;
+      }
       const nowMs = activeClock.now();
       const res = enqueueActivity(get().state, activityId, nowMs);
       if (res.error) {
@@ -824,18 +922,43 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         { ...res.state, discovery: syncDiscoveryState(res.state) },
         'activity_queue',
       );
+      const actName = ACTIVITIES_CATALOG[activityId]?.name ?? 'Activity';
       playUiTone('click', next.settings.soundMuted);
-      publishRoomSnapshot(next, nowMs);
+      publishRoomSnapshot(next, nowMs, null, get().roomCameraMode);
       void persistState(next, false);
       set({
         state: next,
         nowMs,
-        toastMessage: 'Queued as your next action.',
+        toastMessage: `Planned next: ${actName}.`,
+        toastTone: 'info',
+      });
+    },
+
+    cmdReplaceQueuedActivity: (queueId, newActivityId) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) {
+        set({ toastMessage: 'Saving is paused. Resolve the safety banner above first.', toastTone: 'error' });
+        return;
+      }
+      const nowMs = activeClock.now();
+      const res = replaceQueuedActivity(get().state, queueId, newActivityId, nowMs);
+      if (res.error) {
+        playUiTone('error', get().state.settings.soundMuted);
+        set({ toastMessage: res.error, toastTone: 'error' });
+        return;
+      }
+      const actName = ACTIVITIES_CATALOG[newActivityId]?.name ?? 'Activity';
+      playUiTone('click', res.state.settings.soundMuted);
+      void persistState(res.state, false);
+      set({
+        state: res.state,
+        nowMs,
+        toastMessage: `Replaced planned slot with ${actName}.`,
         toastTone: 'info',
       });
     },
 
     cmdRemoveQueuedActivity: (queueId) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) return;
       const next = removeQueuedActivity(get().state, queueId);
       playUiTone('click', next.settings.soundMuted);
       void persistState(next, false);
@@ -843,20 +966,40 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     cmdCancelActivity: () => {
+      if (get().futureSchemaLocked || get().multiTabConflict) return;
       const nowMs = activeClock.now();
       const prev = get().state;
       const next = cancelActiveActivity(prev, nowMs);
-      const cashDelta = next.economy.cashCents - prev.economy.cashCents;
+      const receipt = getCompletedActivityReceipt(prev, next, nowMs, true);
+      const energyDelta = Math.round(next.needs.energy - prev.needs.energy);
       playUiTone('click', next.settings.soundMuted);
-      publishRoomSnapshot(next, nowMs);
+      publishRoomSnapshot(next, nowMs, null, 'room');
       void persistState(next, true);
       set({
         state: next,
         nowMs,
+        roomCameraMode: 'room',
+        lastCompletionFeedback: receipt
+          ? {
+              id: `${receipt.instanceId}_early`,
+              activityName: receipt.title,
+              category: prev.activeActivity?.category ?? 'work',
+              cashDeltaCents: receipt.cashEarnedCents,
+              careerXpDelta: receipt.careerXpEarned,
+              skillXpDelta: receipt.skillXpEarned,
+              skillName: receipt.skillName,
+              energyDelta,
+              endedEarly: true,
+              unitsCompleted: receipt.unitsCompleted,
+              totalUnits: receipt.totalUnits,
+              nextStartedActivityName: null,
+              timestampMs: nowMs,
+            }
+          : null,
         toastMessage:
-          cashDelta > 0
-            ? `Stopped early · Kept +${formatCashCents(cashDelta)} for completed units.`
-            : 'Stopped early — completed units awarded.',
+          receipt && receipt.cashEarnedCents > 0
+            ? `Stopped early · Kept +${formatCashCents(receipt.cashEarnedCents)} (${receipt.unitsCompleted}/${receipt.totalUnits} units).`
+            : 'Stopped early — completed units kept.',
         toastTone: 'info',
       });
     },
@@ -891,6 +1034,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     cmdOrderEquipment: (itemId) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) {
+        set({ toastMessage: 'Saving is paused. Resolve the safety banner above first.', toastTone: 'error' });
+        return;
+      }
       const nowMs = activeClock.now();
       const res = orderEquipment(get().state, itemId, nowMs);
       if (res.error) {
@@ -900,7 +1047,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       const next = { ...res.state, discovery: syncDiscoveryState(res.state) };
       playUiTone('order', next.settings.soundMuted);
-      publishRoomSnapshot(next, nowMs);
+      publishRoomSnapshot(next, nowMs, null, get().roomCameraMode);
       void persistState(next, true);
       set({
         state: next,
@@ -912,6 +1059,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     cmdCancelDelivery: (orderId) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) return;
       const nowMs = activeClock.now();
       const res = cancelDeliveryOrder(get().state, orderId, nowMs);
       if (!res.canceled) {
@@ -920,7 +1068,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         return;
       }
       playUiTone('click', res.state.settings.soundMuted);
-      publishRoomSnapshot(res.state, nowMs);
+      publishRoomSnapshot(res.state, nowMs, null, get().roomCameraMode);
       void persistState(res.state, true);
       set({
         state: res.state,
@@ -931,6 +1079,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     cmdEquipOwnedItem: (itemId) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) return;
       const nowMs = activeClock.now();
       const res = equipOwnedItem(get().state, itemId);
       if (res.error) {
@@ -940,7 +1089,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       const def = EQUIPMENT_CATALOG[itemId];
       playUiTone('click', res.state.settings.soundMuted);
-      publishRoomSnapshot(res.state, nowMs, def?.slot ?? null);
+      publishRoomSnapshot(res.state, nowMs, def?.slot ?? null, get().roomCameraMode);
       void persistState(res.state, true);
       set({
         state: res.state,
@@ -951,6 +1100,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     cmdStartCompetition: (venueId, budgetCents) => {
+      if (get().futureSchemaLocked || get().multiTabConflict) {
+        set({ toastMessage: 'Saving is paused. Resolve the safety banner above first.', toastTone: 'error' });
+        return;
+      }
       const nowMs = activeClock.now();
       const res = startCompetitionSession(get().state, venueId, budgetCents, nowMs);
       if (res.error) {
@@ -966,11 +1119,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         localDiagnostics.record('first_cash_started', nowMs, venueId);
       }
       playUiTone('card', next.settings.soundMuted);
-      publishRoomSnapshot(next, nowMs);
+      publishRoomSnapshot(next, nowMs, null, 'room');
       void persistState(next, true);
       set({
         state: next,
         nowMs,
+        roomCameraMode: 'room',
         activeTab: 'career',
         careerFocusVenueId: null,
         activeReplayResult: next.pendingCompetition?.result ?? null,
@@ -1005,7 +1159,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         ...prev,
         settings: { ...prev.settings, reducedMotion: !prev.settings.reducedMotion },
       };
-      publishRoomSnapshot(next, nowMs);
+      publishRoomSnapshot(next, nowMs, null, get().roomCameraMode);
       void persistState(next, false);
       set({ state: next });
     },
@@ -1048,7 +1202,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
       const nowMs = activeClock.now();
       const fresh = createInitialGameState('student', nowMs);
-      publishRoomSnapshot(fresh, nowMs);
+      publishRoomSnapshot(fresh, nowMs, null, 'room');
       set({
         state: fresh,
         nowMs,
@@ -1058,12 +1212,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         characterSubTab: 'attributes',
         shopFocusItemId: null,
         careerFocusVenueId: null,
+        roomCameraMode: 'room',
         profileSheetOpen: false,
         activeReplayResult: null,
         storageWarning: null,
         multiTabConflict: false,
         futureSchemaLocked: false,
         lastCompletionFeedback: null,
+        lastInstalledFeedback: null,
         toastMessage: 'Career save cleared.',
         toastTone: 'info',
       });

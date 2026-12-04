@@ -126,10 +126,19 @@ export interface ChapterGoalDef {
   id: string;
   title: string;
   description: string;
+  pathTag: 'core' | 'work_study' | 'learning' | 'table';
   rewardCareerXp: number;
   rewardReputation: number;
   rewardAttributePoints: number;
   mentorQuote: string;
+}
+
+export interface FieldNoteDef {
+  id: string;
+  title: string;
+  tag: string;
+  summary: string;
+  takeaway: string;
 }
 
 export const STARTING_BACKGROUNDS: Record<BackgroundId, BackgroundDef> = {
@@ -1010,6 +1019,7 @@ export const CHAPTER_1_GOALS: ChapterGoalDef[] = [
     id: 'goal_first_work',
     title: 'Earn Your First Shift Pay',
     description: 'Complete a Bike Courier Run or Cafe Barista Shift to keep rent covered.',
+    pathTag: 'core',
     rewardCareerXp: 25,
     rewardReputation: 1,
     rewardAttributePoints: 1,
@@ -1019,6 +1029,7 @@ export const CHAPTER_1_GOALS: ChapterGoalDef[] = [
     id: 'goal_first_study',
     title: 'Sharpen Your Fundamentals',
     description: 'Finish one Study activity at your desk to build permanent knowledge.',
+    pathTag: 'learning',
     rewardCareerXp: 30,
     rewardReputation: 1,
     rewardAttributePoints: 0,
@@ -1028,15 +1039,27 @@ export const CHAPTER_1_GOALS: ChapterGoalDef[] = [
     id: 'goal_first_upgrade',
     title: 'Upgrade Your Room',
     description: 'Order any furniture or gear upgrade and let delivery install it in your room.',
+    pathTag: 'core',
     rewardCareerXp: 35,
     rewardReputation: 1,
     rewardAttributePoints: 1,
     mentorQuote: 'Better chair, calmer mind. Small comforts add up over a thousand hands.',
   },
   {
+    id: 'goal_steady_routine',
+    title: 'Build a Steady Routine',
+    description: 'Complete 2 work shifts and 1 study session — grow your cushion without touching cash tables.',
+    pathTag: 'work_study',
+    rewardCareerXp: 35,
+    rewardReputation: 1,
+    rewardAttributePoints: 0,
+    mentorQuote: 'Discipline off the felt pays your rent before luck ever gets a vote.',
+  },
+  {
     id: 'goal_first_match',
     title: 'Play Your First Table',
     description: 'Complete either a Free Practice sparring session or a Smalltown Cash session.',
+    pathTag: 'table',
     rewardCareerXp: 50,
     rewardReputation: 2,
     rewardAttributePoints: 1,
@@ -1046,6 +1069,7 @@ export const CHAPTER_1_GOALS: ChapterGoalDef[] = [
     id: 'goal_study_craft_2',
     title: 'Build Study Craft Level 2',
     description: 'Reach Study Craft Lv 2 through desk study to unlock Night Bookkeeping and Aggression Drills.',
+    pathTag: 'learning',
     rewardCareerXp: 40,
     rewardReputation: 1,
     rewardAttributePoints: 1,
@@ -1055,10 +1079,42 @@ export const CHAPTER_1_GOALS: ChapterGoalDef[] = [
     id: 'goal_smalltown_regular',
     title: 'Take a Seat for Real Stakes',
     description: 'Complete 1 Smalltown Cash poker session (Online or Live, win or lose) to earn respect around town.',
+    pathTag: 'table',
     rewardCareerXp: 65,
     rewardReputation: 2,
     rewardAttributePoints: 1,
     mentorQuote: 'Clara at the Bookshop asked about you. Keep sharpening your build — Harbor City will be waiting when Chapter 2 opens.',
+  },
+];
+
+export const FIELD_NOTES_GUIDE: FieldNoteDef[] = [
+  {
+    id: 'note_living_reserve',
+    title: 'Why $50 stays protected',
+    tag: 'Bankroll Safety',
+    summary: 'Your first $50 of Cash is automatically set aside for food and rent. Only spare Cash above $50 goes toward room upgrades or cash tables.',
+    takeaway: 'Even after a rough session, free Pantry Noodles, Bed Rest, and starter shifts always stay open.',
+  },
+  {
+    id: 'note_room_gear',
+    title: 'How room gear pays off over time',
+    tag: 'Incremental Edge',
+    summary: 'Chairs and dual rigs reduce mental drain on every study block and online table. Beds and decor clear Tilt and restore Energy faster.',
+    takeaway: 'Deliveries run while Alex works or studies — your current item stays active until the package installs.',
+  },
+  {
+    id: 'note_three_schools',
+    title: 'Reading table styles without jargon',
+    tag: 'Matchups',
+    summary: 'Pressure regulars bet early to test hesitation. Control regulars wait patiently to spring traps. Adaptive regulars adjust after watching 3+ hands.',
+    takeaway: 'No single school wins automatically — fair cards still decide individual pots, while your skills and condition tilt the long run.',
+  },
+  {
+    id: 'note_tilt_energy',
+    title: 'When to step back and reset',
+    tag: 'Condition',
+    summary: 'High Tilt and low Focus cause sloppy calls and missed reads at real stakes. A free Twilight Walk or quick nap resets your head in seconds.',
+    takeaway: 'Queue a nap or study block while working so Alex transitions cleanly without wasted downtime.',
   },
 ];
 

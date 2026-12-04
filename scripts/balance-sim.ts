@@ -16,6 +16,7 @@ import {
   allocateAttributePoint,
   canStartActivity,
   createInitialGameState,
+  enqueueActivity,
   processClockTick,
   startActivity,
   startCompetitionSession,
@@ -486,6 +487,93 @@ export function runV1SaveCompatibilityCheck(): {
   };
 }
 
+export function runG04BusyQueueAndGoalsSimulation(): {
+  ok: boolean;
+  simulatedMinutes: number;
+  endingCashCents: number;
+  upgradesWhileWorking: number;
+  steadyRoutineClaimed: boolean;
+  goalsClaimed: string[];
+  protectedReserveBreached: boolean;
+} {
+  let state = createInitialGameState('barista', BASE_TS, 'Alex');
+  state = { ...state, careerStarted: true };
+
+  let upgradesWhileWorking = 0;
+  let protectedReserveBreached = false;
+  const durationSec = 900; // 15-minute first-session active-idle loop
+
+  for (let sec = 1; sec <= durationSec; sec += 1) {
+    const nowMs = BASE_TS + sec * 1000;
+    state = processClockTick(state, nowMs);
+
+    // Order upgrades directly while busy (G04-B core active-idle agency)
+    if (state.activeActivity) {
+      for (const itemId of ['chair_ergo', 'desk_walnut', 'bed_plush']) {
+        if (canOrderEquipment(state, itemId).allowed) {
+          const beforeCash = state.economy.cashCents;
+          const ordered = orderEquipment(state, itemId, nowMs);
+          if (!ordered.error) {
+            state = ordered.state;
+            upgradesWhileWorking += 1;
+            if (
+              state.economy.cashCents < PROTECTED_LIVING_EXPENSES_CENTS &&
+              beforeCash >= PROTECTED_LIVING_EXPENSES_CENTS
+            ) {
+              protectedReserveBreached = true;
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // Start first activity if idle
+    if (!state.activeActivity) {
+      const nextAct =
+        state.needs.energy < 24
+          ? 'rest_power_nap'
+          : state.needs.hunger < 30
+            ? 'eat_home_meal'
+            : state.story.completedWorkShifts <= state.story.completedStudySessions
+              ? 'work_barista'
+              : 'study_fundamentals';
+      const started = startActivity(state, nextAct, nowMs);
+      if (!started.error) {
+        state = started.state;
+      }
+    }
+
+    // Keep Up Next queue topped up with 1 planned follow-up while busy
+    if (state.activeActivity && state.activityQueue.length === 0) {
+      const plannedAct =
+        state.needs.energy < 35
+          ? 'rest_power_nap'
+          : state.activeActivity.activityId === 'work_barista'
+            ? 'study_fundamentals'
+            : 'work_barista';
+      const queued = enqueueActivity(state, plannedAct, nowMs);
+      if (!queued.error) {
+        state = queued.state;
+      }
+    }
+  }
+
+  return {
+    ok:
+      upgradesWhileWorking >= 1 &&
+      state.story.claimedGoalIds.includes('goal_steady_routine') &&
+      !protectedReserveBreached &&
+      state.economy.cashCents >= PROTECTED_LIVING_EXPENSES_CENTS,
+    simulatedMinutes: Number((durationSec / 60).toFixed(1)),
+    endingCashCents: state.economy.cashCents,
+    upgradesWhileWorking,
+    steadyRoutineClaimed: state.story.claimedGoalIds.includes('goal_steady_routine'),
+    goalsClaimed: [...state.story.claimedGoalIds],
+    protectedReserveBreached,
+  };
+}
+
 const isCli =
   typeof process !== 'undefined' &&
   process.argv[1] &&
@@ -500,12 +588,13 @@ if (isCli) {
     'rest_first_skipped_guidance',
     1500,
   );
+  const g04BusyLoop = runG04BusyQueueAndGoalsSimulation();
   const postLoss = runPostLossRecoverySimulation();
   const offline6h = runOfflineSixHourSimulation();
   const zeroCash = runZeroCashRecoverySimulation();
   const v1Compat = runV1SaveCompatibilityCheck();
 
-  console.log('=== Poker Life G03 Multi-Path Deterministic Balance Simulation ===');
+  console.log('=== Poker Life G04 Multi-Path Deterministic Balance Simulation ===');
   for (const m of [studentPath, baristaPath, comebackPath]) {
     console.log(
       [
@@ -519,6 +608,9 @@ if (isCli) {
       ].join('\n'),
     );
   }
+  console.log(
+    `G04 Active-Idle Queue & Busy Upgrade (${g04BusyLoop.simulatedMinutes}m): ok=${g04BusyLoop.ok}, upgradesWhileWorking=${g04BusyLoop.upgradesWhileWorking}, steadyRoutine=${g04BusyLoop.steadyRoutineClaimed}, endCash=${formatCashCents(g04BusyLoop.endingCashCents)}, goals=${g04BusyLoop.goalsClaimed.join(', ')}`,
+  );
   console.log(
     `Post-Cash-Loss Recovery: ok=${postLoss.ok}, rec=${postLoss.recommendedActionId}, endTilt=${postLoss.endingTilt}, endCash=${formatCashCents(postLoss.endingCashCents)}`,
   );
@@ -542,6 +634,7 @@ if (isCli) {
         p.firstMatchSec === null ||
         p.unlockedFeatureCount < ALL_FEATURE_IDS.length,
     ) ||
+    !g04BusyLoop.ok ||
     !postLoss.ok ||
     !offline6h.ok ||
     !zeroCash.recovered ||
@@ -551,5 +644,5 @@ if (isCli) {
     console.error('Balance simulation invariant check FAILED.');
     process.exit(1);
   }
-  console.log('All 6 G03 multi-path balance, discovery & anti-softlock invariants PASSED.');
+  console.log('All 7 G04 multi-path balance, active-idle, discovery & anti-softlock invariants PASSED.');
 }

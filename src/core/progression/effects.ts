@@ -449,3 +449,174 @@ export function getSkillUnlockSummary(skillId: SkillId): string {
 export function getUsedBuildCapacity(loadout: BuildLoadout, costLookup: (id: string) => number): number {
   return loadout.equippedTechniqueIds.reduce((sum, id) => sum + costLookup(id), 0);
 }
+
+export function getActivityLocationLabel(activityId: string): string {
+  switch (activityId) {
+    case 'work_barista':
+      return 'Corner Cafe';
+    case 'work_courier':
+      return 'Smalltown Streets';
+    case 'work_night_ledger':
+      return 'Harbor Supply Co.';
+    case 'rest_twilight_walk':
+      return 'Smalltown Block';
+    case 'eat_cafe_lunch':
+      return 'Corner Cafe';
+    case 'eat_balanced_bento':
+      return 'Harbor Market';
+    case 'study_fundamentals':
+    case 'study_table_notes':
+    case 'study_pot_odds':
+    case 'study_pressure_drills':
+    case 'study_live_etiquette':
+      return 'Study Desk';
+    case 'rest_power_nap':
+    case 'eat_home_meal':
+    default:
+      return 'Your Room';
+  }
+}
+
+export function isActivityOffHome(activityId: string): boolean {
+  const def = ACTIVITIES_CATALOG[activityId];
+  if (!def) return false;
+  return (
+    def.category === 'work' ||
+    activityId === 'rest_twilight_walk' ||
+    activityId === 'eat_cafe_lunch' ||
+    activityId === 'eat_balanced_bento'
+  );
+}
+
+export function formatActivityRateLabel(
+  activityId: string,
+  snapshot: ActivitySnapshot,
+  mode: 'per_shift' | 'per_min' = 'per_shift',
+): string {
+  const def = ACTIVITIES_CATALOG[activityId];
+  if (!def) return '';
+  const preview = computeActivityYieldPreview(activityId, snapshot);
+  if (mode === 'per_shift') {
+    if (preview.wageCents > 0) {
+      return `+$${(preview.wageCents / 100).toFixed(2)} / shift`;
+    }
+    if (preview.skillXp > 0) {
+      return `+${preview.skillXp} Skill XP / block`;
+    }
+    if (preview.energyDelta > 0) {
+      return `+${preview.energyDelta} Energy / rest`;
+    }
+    if ((def.needsDeltaTotal.hunger ?? 0) > 0) {
+      return `+${def.needsDeltaTotal.hunger} Fullness / meal`;
+    }
+    return `${def.durationSec}s`;
+  }
+  const mins = Math.max(0.05, def.durationSec / 60);
+  if (preview.wageCents > 0) {
+    const perMinDollars = preview.wageCents / 100 / mins;
+    return `~$${perMinDollars.toFixed(0)}/min`;
+  }
+  if (preview.skillXp > 0) {
+    return `~${Math.round(preview.skillXp / mins)} XP/min`;
+  }
+  if (preview.energyDelta > 0) {
+    return `~+${Math.round(preview.energyDelta / mins)} Energy/min`;
+  }
+  if ((def.needsDeltaTotal.hunger ?? 0) > 0) {
+    return `~+${Math.round((def.needsDeltaTotal.hunger ?? 0) / mins)} Full/min`;
+  }
+  return `${def.durationSec}s`;
+}
+
+export interface NextImprovementPreview {
+  item: EquipmentItemDef;
+  installedCurrentItem: EquipmentItemDef | null;
+  priceCents: number;
+  spendableCashCents: number;
+  shortfallCents: number;
+  progressPct: number;
+  canOrderNow: boolean;
+  blockedReason?: string;
+  effectLines: EffectPreviewLine[];
+  activeDeliveryOrderId: string | null;
+  sharedVisualNote: string | null;
+}
+
+const SHARED_TIER2_ART_ITEM_IDS = new Set([
+  'chair_velvet_pro',
+  'desk_studio_oak',
+  'pc_solver_station',
+]);
+
+/**
+ * Pure selector for the single best next room improvement preview (never suggests duplicates or owned items).
+ */
+export function getNextImprovementPreview(state: GameState): NextImprovementPreview | null {
+  const pendingItemIds = new Set(
+    state.deliveries
+      .filter((d) => d.status === 'ordered' || d.status === 'in_transit')
+      .map((d) => d.itemId),
+  );
+  const ownedSet = new Set(state.ownedItemIds);
+  const spendableCashCents = Math.max(
+    0,
+    state.economy.cashCents - state.economy.protectedLivingCents,
+  );
+
+  const candidates = Object.values(EQUIPMENT_CATALOG)
+    .filter((item) => item.priceCents > 0 && !ownedSet.has(item.id))
+    .sort((a, b) => a.tier - b.tier || a.priceCents - b.priceCents);
+
+  if (candidates.length === 0) return null;
+
+  // Prefer the cheapest non-pending upgrade; if all remaining are pending, show the first pending one honestly
+  const chosen =
+    candidates.find((c) => !pendingItemIds.has(c.id)) ?? candidates[0]!;
+
+  const activeDelivery = state.deliveries.find(
+    (d) =>
+      d.itemId === chosen.id &&
+      (d.status === 'ordered' || d.status === 'in_transit'),
+  );
+  const activeCount = state.deliveries.filter(
+    (d) => d.status === 'ordered' || d.status === 'in_transit',
+  ).length;
+
+  const shortfallCents = Math.max(0, chosen.priceCents - spendableCashCents);
+  const progressPct =
+    chosen.priceCents > 0
+      ? Math.min(100, Math.round((spendableCashCents / chosen.priceCents) * 100))
+      : 100;
+
+  let canOrderNow = true;
+  let blockedReason: string | undefined;
+  if (activeDelivery) {
+    canOrderNow = false;
+    blockedReason = 'Already ordered — arriving shortly.';
+  } else if (activeCount >= 2) {
+    canOrderNow = false;
+    blockedReason = '2 deliveries already in transit.';
+  } else if (shortfallCents > 0) {
+    canOrderNow = false;
+    blockedReason = `Need $${(shortfallCents / 100).toFixed(2)} more spare Cash (above $50 reserve).`;
+  }
+
+  const installedId = state.installedEquipment[chosen.slot];
+  const installedCurrentItem = EQUIPMENT_CATALOG[installedId] ?? null;
+
+  return {
+    item: chosen,
+    installedCurrentItem,
+    priceCents: chosen.priceCents,
+    spendableCashCents,
+    shortfallCents,
+    progressPct,
+    canOrderNow,
+    blockedReason,
+    effectLines: previewEquipmentInstall(state, chosen.id),
+    activeDeliveryOrderId: activeDelivery?.orderId ?? null,
+    sharedVisualNote: SHARED_TIER2_ART_ITEM_IDS.has(chosen.id)
+      ? 'Full stat upgrade · shares Tier 2 room silhouette in this build.'
+      : null,
+  };
+}

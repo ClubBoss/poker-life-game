@@ -3,7 +3,10 @@ import {
   BatteryCharging,
   ChevronRight,
   Flame,
+  MapPin,
   Package,
+  Sparkles,
+  Target,
   Utensils,
   X,
 } from 'lucide-react';
@@ -19,14 +22,22 @@ import {
   selectActiveDiscoveryMoment,
 } from '../../core/discovery/discovery';
 import { formatCashCents } from '../../core/economy/ledger';
+import {
+  getActiveActivityProgressMetrics,
+  getActiveChapterGoal,
+  getChapterGoalProgress,
+} from '../../core/engine';
 import { getFormSummary } from '../../core/needs/needs';
 import { gameBridge, type RoomHotspotId } from '../../game/bridge/gameBridge';
 import { NpcPortrait } from '../components/NpcPortrait';
 import { PhaserCanvasHost } from '../components/PhaserCanvasHost';
 import { AllActionsSheet } from '../components/home/AllActionsSheet';
 import { ConditionSheet } from '../components/home/ConditionSheet';
+import { FieldNotesSheet } from '../components/home/FieldNotesSheet';
+import { GoalsSheet } from '../components/home/GoalsSheet';
 import { HomeActionDock } from '../components/home/HomeActionDock';
 import { RoomObjectSheet } from '../components/home/RoomObjectSheet';
+import { UpgradePreviewSheet } from '../components/home/UpgradePreviewSheet';
 
 function formatCountdown(ms: number): string {
   const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -39,14 +50,21 @@ type ActiveHomeSheet =
   | null
   | { type: 'actions' }
   | { type: 'condition' }
+  | { type: 'goals' }
+  | { type: 'upgrade' }
+  | { type: 'field_notes' }
   | { type: 'hotspot'; hotspot: RoomHotspotId };
 
 export function HomeScreen() {
   const state = useGameStore((s) => s.state);
   const nowMs = useGameStore((s) => s.nowMs);
+  const roomCameraMode = useGameStore((s) => s.roomCameraMode);
   const lastCompletionFeedback = useGameStore((s) => s.lastCompletionFeedback);
   const clearCompletionFeedback = useGameStore((s) => s.clearCompletionFeedback);
+  const lastInstalledFeedback = useGameStore((s) => s.lastInstalledFeedback);
+  const clearInstalledFeedback = useGameStore((s) => s.clearInstalledFeedback);
   const cmdDismissDiscoveryHint = useGameStore((s) => s.cmdDismissDiscoveryHint);
+  const cmdDismissStoppedQueueNotice = useGameStore((s) => s.cmdDismissStoppedQueueNotice);
   const dismissOfflineSummary = useGameStore((s) => s.dismissOfflineSummary);
   const recordHomeRendered = useGameStore((s) => s.recordHomeRendered);
 
@@ -77,7 +95,26 @@ export function HomeScreen() {
   const discoveryMoment = hasOfflineSummary ? null : selectActiveDiscoveryMoment(state);
 
   const showRecentFeedback =
-    lastCompletionFeedback && nowMs - lastCompletionFeedback.timestampMs < 10_000;
+    lastCompletionFeedback && nowMs - lastCompletionFeedback.timestampMs < 12_000;
+  const showInstalledFeedback =
+    lastInstalledFeedback && nowMs - lastInstalledFeedback.timestampMs < 12_000;
+
+  const activeMetrics = getActiveActivityProgressMetrics(state, nowMs);
+  const pendingComp =
+    state.pendingCompetition && !state.pendingCompetition.settled
+      ? state.pendingCompetition
+      : null;
+  const isHeroAway =
+    Boolean(activeMetrics?.isOffHome) ||
+    Boolean(pendingComp && pendingComp.result.environment === 'live');
+  const awayLocationLabel = activeMetrics?.isOffHome
+    ? activeMetrics.locationLabel
+    : pendingComp?.result.environment === 'live'
+      ? 'Smalltown Live Club'
+      : null;
+
+  const trackedGoal = getActiveChapterGoal(state);
+  const trackedGoalProg = trackedGoal ? getChapterGoalProgress(state, trackedGoal.id) : null;
 
   const form = getFormSummary(state.needs);
   const energyLow = state.needs.energy < 25;
@@ -90,13 +127,15 @@ export function HomeScreen() {
       {hasOfflineSummary && state.offlineSummary && (
         <section
           aria-label="Away progress summary"
+          data-testid="offline-summary-card"
           className="rounded-2xl bg-[#201C2C] border border-[#E8A449]/35 px-3.5 py-3 flex flex-col gap-2"
         >
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-[#F5EFE6]">While You Were Away</h2>
               <p className="text-[11px] text-[#B5ABA0] font-mono-nums">
-                {formatCountdown(state.offlineSummary.clampedElapsedMs)} credited automatically
+                {formatCountdown(state.offlineSummary.clampedElapsedMs)} credited · Safe routines
+                only (no offline poker)
               </p>
             </div>
             <button
@@ -113,6 +152,7 @@ export function HomeScreen() {
                 <span key={idx}>
                   {ACTIVITIES_CATALOG[a.activityId]?.name ?? a.activityId}
                   {a.cashEarnedCents > 0 ? ` +${formatCashCents(a.cashEarnedCents)}` : ''}
+                  {a.careerXp > 0 ? ` +${a.careerXp} XP` : ''}
                 </span>
               ))}
             </div>
@@ -125,23 +165,79 @@ export function HomeScreen() {
                 .join(', ')}
             </div>
           )}
+          {state.offlineSummary.stoppedQueueNotices &&
+            state.offlineSummary.stoppedQueueNotices.length > 0 && (
+              <div className="text-xs text-[#E8A449] bg-[#161320] rounded-lg px-2.5 py-1.5">
+                {state.offlineSummary.stoppedQueueNotices.map((n, idx) => (
+                  <div key={idx}>
+                    Queued {ACTIVITIES_CATALOG[n.activityId]?.name ?? n.activityId} skipped:{' '}
+                    {n.reason}
+                  </div>
+                ))}
+              </div>
+            )}
         </section>
+      )}
+
+      {/* Stopped-Queue Revalidation Notice (only if a planned follow-up couldn't start live) */}
+      {state.stoppedQueueNotice && !hasOfflineSummary && (
+        <div
+          role="status"
+          data-testid="stopped-queue-notice"
+          className="rounded-xl bg-[#271F2B] border border-[#E8A449]/40 px-3 py-2 text-xs text-[#F5EFE6] flex items-center justify-between gap-2"
+        >
+          <span>
+            Queued{' '}
+            <strong className="text-[#E8A449]">
+              {ACTIVITIES_CATALOG[state.stoppedQueueNotice.activityId]?.name ??
+                state.stoppedQueueNotice.activityId}
+            </strong>{' '}
+            could not start: {state.stoppedQueueNotice.reason}
+          </span>
+          <button
+            type="button"
+            onClick={cmdDismissStoppedQueueNotice}
+            aria-label="Dismiss queue notice"
+            className="text-[#B5ABA0] hover:text-[#F5EFE6] p-1 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
       )}
 
       {/* Living Room Hero Centerpiece */}
       <section aria-label="Smalltown room scene" className="flex flex-col gap-2">
         <div className="relative rounded-2xl overflow-hidden border border-[#FFE8C8]/12 bg-[#14111D] shadow-[0_14px_36px_rgba(0,0,0,0.42)]">
-          <PhaserCanvasHost mode="room" testId="home-room-canvas" className="rounded-none" />
+          <PhaserCanvasHost
+            mode="room"
+            testId="home-room-canvas"
+            className={`rounded-none ${state.activeActivity || pendingComp ? 'max-h-[222px]' : ''}`}
+          />
+
+          {/* Subtle non-truncating away status tag (camera toggle lives cleanly in ActiveActivityBar) */}
+          {isHeroAway && awayLocationLabel && (
+            <div
+              data-testid="room-away-overlay"
+              className="pointer-events-none absolute bottom-2 left-2.5 px-2 py-1 rounded-lg bg-[#14111D]/90 border border-[#FFE8C8]/14 text-[10.5px] font-medium text-[#E6DDD2] inline-flex items-center gap-1"
+            >
+              <MapPin className="w-3 h-3 text-[#E8A449] shrink-0" aria-hidden="true" />
+              <span>
+                {roomCameraMode === 'follow'
+                  ? `Following · ${awayLocationLabel}`
+                  : 'Room open · Tap furniture'}
+              </span>
+            </div>
+          )}
 
           {/* Minimal Diegetic Delivery Chip (only visible when an order is actually in transit) */}
           {firstDelivery && (
             <button
               type="button"
-              onClick={() => setActiveSheet({ type: 'actions' })}
-              className="absolute top-2.5 left-2.5 min-h-[36px] px-2.5 py-1 rounded-xl bg-[#14111D]/94 border border-[#5B9BD5]/45 text-[11px] font-medium text-[#E5F0FA] inline-flex items-center gap-1.5"
+              onClick={() => setActiveSheet({ type: 'upgrade' })}
+              className="absolute top-2.5 left-2.5 min-h-[32px] px-2.5 py-1 rounded-xl bg-[#14111D]/94 border border-[#5B9BD5]/45 text-[11px] font-medium text-[#E5F0FA] inline-flex items-center gap-1.5"
             >
               <Package className="w-3.5 h-3.5 text-[#7AB3E6] shrink-0" aria-hidden="true" />
-              <span className="truncate max-w-[160px]">
+              <span className="truncate max-w-[115px]">
                 {EQUIPMENT_CATALOG[firstDelivery.itemId]?.name ?? 'Parcel'}
               </span>
               <span className="font-mono-nums text-[#7AB3E6] shrink-0">
@@ -150,21 +246,59 @@ export function HomeScreen() {
             </button>
           )}
 
-          {/* Integrated Completion Reward Strip (replaces duplicate toast on Home) */}
+          {/* Distinct Installation Feedback Strip */}
+          {showInstalledFeedback && lastInstalledFeedback && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="installed-feedback-strip"
+              className="px-3 py-2 bg-[#1A222E] border-t border-[#5B9BD5]/35 flex items-center justify-between gap-2 text-xs"
+            >
+              <span className="text-[#E5F0FA] font-semibold inline-flex items-center gap-1.5 truncate">
+                <Sparkles className="w-3.5 h-3.5 text-[#E8A449] shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  Installed {lastInstalledFeedback.itemName} in your room
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={clearInstalledFeedback}
+                aria-label="Dismiss installation notice"
+                className="text-[#9A9086] hover:text-[#F5EFE6] p-1 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Integrated Coalesced Completion Receipt Strip (reconciles to ledger + shows queued next-action) */}
           {showRecentFeedback && lastCompletionFeedback && (
             <div
               role="status"
               aria-live="polite"
               aria-label="Recent completion reward"
+              data-testid="completion-receipt-strip"
               className="px-3 py-2 bg-[#182420] border-t border-[#4EA87E]/30 flex items-center justify-between gap-2 text-xs"
             >
-              <span className="text-[#F5EFE6] font-medium truncate">
-                {lastCompletionFeedback.activityName} complete
-              </span>
+              <div className="min-w-0">
+                <div className="text-[#F5EFE6] font-medium truncate">
+                  {lastCompletionFeedback.endedEarly
+                    ? `${lastCompletionFeedback.activityName} (${lastCompletionFeedback.unitsCompleted}/${lastCompletionFeedback.totalUnits})`
+                    : `${lastCompletionFeedback.activityName} complete`}
+                </div>
+                {lastCompletionFeedback.nextStartedActivityName && (
+                  <div className="text-[11px] text-[#9ED6BA] truncate">
+                    Started next: {lastCompletionFeedback.nextStartedActivityName}
+                  </div>
+                )}
+              </div>
               <div className="flex items-center gap-2 shrink-0">
                 <span className="font-mono-nums font-semibold text-[#62BF94] whitespace-nowrap">
                   {lastCompletionFeedback.cashDeltaCents > 0
                     ? `+${formatCashCents(lastCompletionFeedback.cashDeltaCents)} · `
+                    : ''}
+                  {lastCompletionFeedback.skillXpDelta > 0
+                    ? `+${lastCompletionFeedback.skillXpDelta} Skill · `
                     : ''}
                   +{lastCompletionFeedback.careerXpDelta} XP
                 </span>
@@ -234,6 +368,25 @@ export function HomeScreen() {
             <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
           </span>
         </button>
+
+        {/* Compact Single Tracked Chapter 1 Milestone Row (tap to open Goals sheet) */}
+        {trackedGoal && trackedGoalProg && (
+          <button
+            type="button"
+            onClick={() => setActiveSheet({ type: 'goals' })}
+            data-testid="tracked-goal-strip"
+            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#1A1824] hover:bg-[#221F30] border border-[#FFE8C8]/10 flex items-center justify-between gap-2 text-xs transition-colors"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Target className="w-3.5 h-3.5 text-[#E8A449] shrink-0" aria-hidden="true" />
+              <span className="text-[#F5EFE6] font-semibold truncate">{trackedGoal.title}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 shrink-0 font-mono-nums text-[11px] text-[#B5ABA0]">
+              <span className="text-[#62BF94]">{trackedGoalProg.label}</span>
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
+          </button>
+        )}
       </section>
 
       {/* At Most ONE Non-Blocking, Dismissible Discovery Note */}
@@ -263,8 +416,13 @@ export function HomeScreen() {
         </section>
       )}
 
-      {/* Thumb-Reachable Single Primary Recommendation Dock */}
-      <HomeActionDock onOpenActions={() => setActiveSheet({ type: 'actions' })} />
+      {/* Thumb-Reachable Single Primary Recommendation & Active Management Dock */}
+      <HomeActionDock
+        onOpenActions={() => setActiveSheet({ type: 'actions' })}
+        onOpenUpgrade={() => setActiveSheet({ type: 'upgrade' })}
+        onOpenGoals={() => setActiveSheet({ type: 'goals' })}
+        onOpenFieldNotes={() => setActiveSheet({ type: 'field_notes' })}
+      />
 
       {/* Contextual Bottom Sheets (strictly max one open at a time) */}
       <AllActionsSheet
@@ -275,9 +433,23 @@ export function HomeScreen() {
         open={activeSheet?.type === 'condition'}
         onClose={() => setActiveSheet(null)}
       />
+      <GoalsSheet
+        open={activeSheet?.type === 'goals'}
+        onClose={() => setActiveSheet(null)}
+        onOpenFieldNotes={() => setActiveSheet({ type: 'field_notes' })}
+      />
+      <UpgradePreviewSheet
+        open={activeSheet?.type === 'upgrade'}
+        onClose={() => setActiveSheet(null)}
+      />
+      <FieldNotesSheet
+        open={activeSheet?.type === 'field_notes'}
+        onClose={() => setActiveSheet(null)}
+      />
       <RoomObjectSheet
         hotspot={activeSheet?.type === 'hotspot' ? activeSheet.hotspot : null}
         onClose={() => setActiveSheet(null)}
+        onOpenUpgrade={() => setActiveSheet({ type: 'upgrade' })}
       />
     </div>
   );
