@@ -10,7 +10,12 @@ import {
   VENUES_CATALOG,
 } from '../content/catalogs/gameCatalog';
 import { toggleTechniqueInLoadout } from './builds/builds';
-import { advanceDeliveries, cancelDeliveryOrder, orderEquipment } from './delivery/delivery';
+import {
+  advanceDeliveries,
+  cancelDeliveryOrder,
+  equipOwnedItem,
+  orderEquipment,
+} from './delivery/delivery';
 import {
   applyLedgerTransaction,
   canAffordOrdinaryPurchase,
@@ -40,15 +45,16 @@ export function createInitialGameState(
   heroName = 'Alex',
 ): GameState {
   const bg = STARTING_BACKGROUNDS[backgroundId];
-  const initialTxId = `tx_init_${nowMs}`;
+  const safeNow = Number.isFinite(nowMs) ? Math.floor(nowMs) : Date.now();
+  const initialTxId = `tx_init_${safeNow}`;
 
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
-    createdAtMs: nowMs,
-    lastProcessedAtMs: nowMs,
+    createdAtMs: safeNow,
+    lastProcessedAtMs: safeNow,
     backgroundId,
     careerStarted: false,
-    heroName,
+    heroName: heroName.trim() || 'Alex',
     careerLevel: 1,
     careerXp: 0,
     unspentAttributePoints: 1, // Immediate player-directed point allocation available
@@ -91,7 +97,7 @@ export function createInitialGameState(
       ledger: [
         {
           id: initialTxId,
-          timestampMs: nowMs,
+          timestampMs: safeNow,
           kind: 'initial_grant',
           deltaCents: bg.startingCashCents,
           balanceAfterCents: bg.startingCashCents,
@@ -191,10 +197,10 @@ function awardDiscreteUnitsForActivity(
   unitsToAward: number,
   timestampMs: number,
   isFinalCompletion: boolean,
-): { state: GameState; cashEarnedCents: number; careerXpEarned: number } {
+): { state: GameState; cashEarnedCents: number; careerXpEarned: number; skillXpEarned: number } {
   const def = ACTIVITIES_CATALOG[activity.activityId];
   if (!def || unitsToAward <= 0) {
-    return { state, cashEarnedCents: 0, careerXpEarned: 0 };
+    return { state, cashEarnedCents: 0, careerXpEarned: 0, skillXpEarned: 0 };
   }
 
   const fullPreview = computeActivityYieldPreview(activity.activityId, activity.snapshot);
@@ -262,6 +268,7 @@ function awardDiscreteUnitsForActivity(
     state: nextState,
     cashEarnedCents: actualCashEarned,
     careerXpEarned: careerXpGain,
+    skillXpEarned: skillXpGain,
   };
 }
 
@@ -284,7 +291,7 @@ export function canStartActivity(
     };
   }
   if (def.costCents > 0) {
-    const afford = canAffordOrdinaryPurchase(state.economy, def.costCents);
+    const afford = canAffordOrdinaryPurchase(state.economy, def.costCents, 'essential');
     if (!afford.allowed) return afford;
   }
   return { allowed: true };
@@ -295,6 +302,9 @@ export function startActivity(
   activityId: string,
   nowMs: number,
 ): { state: GameState; error?: string } {
+  if (!Number.isFinite(nowMs)) {
+    return { state, error: 'Invalid timestamp.' };
+  }
   const check = canStartActivity(state, activityId);
   if (!check.allowed) {
     return { state, error: check.reason };
@@ -344,6 +354,9 @@ export function enqueueActivity(
   activityId: string,
   nowMs: number,
 ): { state: GameState; error?: string } {
+  if (!Number.isFinite(nowMs)) {
+    return { state, error: 'Invalid timestamp.' };
+  }
   const def = ACTIVITIES_CATALOG[activityId];
   if (!def) return { state, error: 'Activity not found.' };
   if (state.activityQueue.length >= MAX_ACTIVITY_QUEUE_LENGTH) {
@@ -379,7 +392,7 @@ export function removeQueuedActivity(state: GameState, queueId: string): GameSta
 
 export function cancelActiveActivity(state: GameState, nowMs: number): GameState {
   const act = state.activeActivity;
-  if (!act) return state;
+  if (!act || !Number.isFinite(nowMs)) return state;
 
   const safeNow = Math.max(act.startedAtMs, nowMs);
   const totalDuration = Math.max(1, act.expectedEndAtMs - act.startedAtMs);
@@ -421,6 +434,9 @@ export function startCompetitionSession(
   nowMs: number,
   explicitSeed?: string,
 ): { state: GameState; error?: string } {
+  if (!Number.isFinite(nowMs)) {
+    return { state, error: 'Invalid timestamp.' };
+  }
   const venue = VENUES_CATALOG[venueId];
   if (!venue) return { state, error: 'Venue not found.' };
   if (state.pendingCompetition && !state.pendingCompetition.settled) {
@@ -517,7 +533,7 @@ export function startCompetitionSession(
 
 export function settlePendingCompetition(state: GameState, nowMs: number): GameState {
   const pending = state.pendingCompetition;
-  if (!pending || pending.settled) return state;
+  if (!pending || pending.settled || !Number.isFinite(nowMs)) return state;
 
   const result = pending.result;
   const isPractice = pending.accountingType === 'practice';
@@ -597,78 +613,110 @@ export function settlePendingCompetition(state: GameState, nowMs: number): GameS
 }
 
 /**
- * Pure wall-clock advancement & bounded offline processor.
- * - Clock rollback never creates negative elapsed time or duplicate rewards.
- * - Forward jumps are capped locally (MAX_OFFLINE_ELAPSED_MS).
- * - Processes active activity, queued activities (no offline poker), deliveries, and completed pending poker sessions exactly once.
+ * Pure wall-clock advancement & chronological bounded offline processor.
+ * - Clock rollback or non-finite timestamps never create negative elapsed time or duplicate rewards.
+ * - Offline activity/queue credit is strictly bounded to MAX_OFFLINE_ELAPSED_MS per absence,
+ *   while real wall-clock time is consumed so subsequent ticks NEVER re-credit another capped chunk.
+ * - Events (delivery arrivals, competition settlements, activity completions, queued starts) are
+ *   processed in strict chronological timestamp order so later deliveries NEVER retroactively
+ *   modify earlier queued activities.
+ * - Legitimate deliveries whose arrivalAtMs <= nowMs are never arbitrarily delayed behind the offline cap.
  */
 export function processClockTick(
   state: GameState,
   nowMs: number,
   options?: { recordOfflineSummaryIfSignificant?: boolean },
 ): GameState {
-  // Guard against clock rollback
-  if (nowMs <= state.lastProcessedAtMs) {
+  if (!Number.isFinite(nowMs) || nowMs <= state.lastProcessedAtMs) {
     return state;
   }
 
-  const rawElapsedMs = nowMs - state.lastProcessedAtMs;
+  const startMs = state.lastProcessedAtMs;
+  const rawElapsedMs = nowMs - startMs;
   const clampedElapsedMs = Math.min(rawElapsedMs, MAX_OFFLINE_ELAPSED_MS);
-  const effectiveNowMs = state.lastProcessedAtMs + clampedElapsedMs;
+  const activityHorizonMs = startMs + clampedElapsedMs;
 
   let next = state;
+  let cursorMs = startMs;
   const completedOfflineActions: OfflineSummary['completedActions'] = [];
   const deliveredOfflineItems: string[] = [];
 
-  // 1. Advance independent equipment deliveries
-  const delRes = advanceDeliveries(next, effectiveNowMs);
-  next = delRes.state;
-  deliveredOfflineItems.push(...delRes.newlyInstalledItemIds);
-
-  // 2. Settle pending competition once real-time activity duration completes
-  if (
-    next.pendingCompetition &&
-    !next.pendingCompetition.settled &&
-    effectiveNowMs >= next.pendingCompetition.expectedEndAtMs
-  ) {
-    next = settlePendingCompetition(next, next.pendingCompetition.expectedEndAtMs);
-  }
-
-  // 3. Advance active activity + bounded offline queue sequentially
+  // Strict chronological event loop up to activityHorizonMs
   let safetyLoop = 0;
-  while (safetyLoop < 10) {
+  while (safetyLoop < 40) {
     safetyLoop += 1;
-    const act = next.activeActivity;
-    if (!act) {
-      // Pull from queue if available and no pending competition
-      if (next.activityQueue.length > 0 && !next.pendingCompetition) {
-        const [head, ...rest] = next.activityQueue;
-        const startAt = Math.min(effectiveNowMs, Math.max(next.lastProcessedAtMs, head.addedAtMs));
-        const started = startActivity(
-          { ...next, activityQueue: rest },
-          head.activityId,
-          startAt,
-        );
-        if (started.error) {
-          // Stop queue safely if resources invalid (e.g., low energy or low cash)
-          next = { ...next, activityQueue: rest };
-          break;
+
+    // Candidate 1: Earliest pending delivery arrival <= activityHorizonMs
+    let nextDeliveryAtMs = Infinity;
+    for (const d of next.deliveries) {
+      if (d.status !== 'installed' && d.status !== 'canceled' && d.arrivalAtMs <= activityHorizonMs) {
+        if (d.arrivalAtMs < nextDeliveryAtMs) {
+          nextDeliveryAtMs = d.arrivalAtMs;
         }
-        next = started.state;
-        continue;
       }
+    }
+
+    // Candidate 2: Pending competition completion <= activityHorizonMs
+    const nextCompAtMs =
+      next.pendingCompetition &&
+      !next.pendingCompetition.settled &&
+      next.pendingCompetition.expectedEndAtMs <= activityHorizonMs
+        ? next.pendingCompetition.expectedEndAtMs
+        : Infinity;
+
+    // Candidate 3: Active activity completion <= activityHorizonMs
+    const nextActivityEndAtMs =
+      next.activeActivity && next.activeActivity.expectedEndAtMs <= activityHorizonMs
+        ? next.activeActivity.expectedEndAtMs
+        : Infinity;
+
+    // Candidate 4: Immediate queued activity start if main slot is free
+    let nextQueueStartAtMs = Infinity;
+    if (
+      !next.activeActivity &&
+      (!next.pendingCompetition || next.pendingCompetition.settled) &&
+      next.activityQueue.length > 0
+    ) {
+      const head = next.activityQueue[0]!;
+      const candidateStart = Math.max(cursorMs, head.addedAtMs);
+      if (candidateStart <= activityHorizonMs) {
+        nextQueueStartAtMs = candidateStart;
+      }
+    }
+
+    const earliestMs = Math.min(
+      nextDeliveryAtMs,
+      nextCompAtMs,
+      nextActivityEndAtMs,
+      nextQueueStartAtMs,
+    );
+
+    if (!Number.isFinite(earliestMs)) {
       break;
     }
 
-    if (effectiveNowMs >= act.expectedEndAtMs) {
+    cursorMs = Math.max(cursorMs, earliestMs);
+
+    // Deterministic tie-breaking at identical timestamp earliestMs:
+    // 1. Delivery arrival (installs before any queued activity starting at earliestMs; active activities use their start snapshot)
+    if (nextDeliveryAtMs === earliestMs) {
+      const delRes = advanceDeliveries(next, earliestMs);
+      next = delRes.state;
+      deliveredOfflineItems.push(...delRes.newlyOwnedItemIds);
+      continue;
+    }
+
+    // 2. Pending competition settlement
+    if (nextCompAtMs === earliestMs && next.pendingCompetition) {
+      next = settlePendingCompetition(next, earliestMs);
+      continue;
+    }
+
+    // 3. Active activity completion
+    if (nextActivityEndAtMs === earliestMs && next.activeActivity) {
+      const act = next.activeActivity;
       const remainingUnits = Math.max(0, act.totalUnits - act.awardedUnits);
-      const awarded = awardDiscreteUnitsForActivity(
-        next,
-        act,
-        remainingUnits,
-        act.expectedEndAtMs,
-        true,
-      );
+      const awarded = awardDiscreteUnitsForActivity(next, act, remainingUnits, earliestMs, true);
       completedOfflineActions.push({
         activityId: act.activityId,
         unitsCompleted: remainingUnits,
@@ -678,22 +726,43 @@ export function processClockTick(
       next = {
         ...awarded.state,
         activeActivity: null,
-        lastProcessedAtMs: act.expectedEndAtMs,
+        lastProcessedAtMs: Math.max(next.lastProcessedAtMs, earliestMs),
       };
-      // Continue loop to pick up next queued item if enough elapsed time remains
       continue;
     }
 
-    // Partial unit milestone award while running (no duplicate reward on cancel/reload)
+    // 4. Queued activity start (snapshots state AFTER all earlier deliveries/activities at <= earliestMs)
+    if (nextQueueStartAtMs === earliestMs && next.activityQueue.length > 0) {
+      const [head, ...rest] = next.activityQueue;
+      const started = startActivity({ ...next, activityQueue: rest }, head.activityId, earliestMs);
+      if (started.error) {
+        // Drop unstartable queued item safely (e.g. low energy or cash) and stop queue chain
+        next = { ...next, activityQueue: rest };
+        break;
+      }
+      next = started.state;
+      continue;
+    }
+  }
+
+  // Partial discrete unit progress for any activity still running at activityHorizonMs
+  if (next.activeActivity && activityHorizonMs < next.activeActivity.expectedEndAtMs) {
+    const act = next.activeActivity;
     const totalDuration = Math.max(1, act.expectedEndAtMs - act.startedAtMs);
-    const elapsed = Math.max(0, effectiveNowMs - act.startedAtMs);
+    const elapsed = Math.max(0, activityHorizonMs - act.startedAtMs);
     const targetUnits = Math.min(
       act.totalUnits - 1,
       Math.floor((elapsed / totalDuration) * act.totalUnits),
     );
     if (targetUnits > act.awardedUnits) {
       const deltaUnits = targetUnits - act.awardedUnits;
-      const awarded = awardDiscreteUnitsForActivity(next, act, deltaUnits, effectiveNowMs, false);
+      const awarded = awardDiscreteUnitsForActivity(
+        next,
+        act,
+        deltaUnits,
+        activityHorizonMs,
+        false,
+      );
       next = {
         ...awarded.state,
         activeActivity: {
@@ -702,12 +771,45 @@ export function processClockTick(
         },
       };
     }
-    break;
+
+    // If offline absence exceeded MAX_OFFLINE_ELAPSED_MS and an activity is still in progress,
+    // rebase its remaining wall-clock duration to real nowMs so the next foreground tick
+    // cannot grant a second uncapped offline chunk.
+    if (nowMs > activityHorizonMs && next.activeActivity) {
+      const cur = next.activeActivity;
+      const remainingMs = Math.max(1000, cur.expectedEndAtMs - activityHorizonMs);
+      const elapsedCreditedMs = Math.max(0, activityHorizonMs - cur.startedAtMs);
+      next = {
+        ...next,
+        activeActivity: {
+          ...cur,
+          startedAtMs: nowMs - elapsedCreditedMs,
+          expectedEndAtMs: nowMs + remainingMs,
+        },
+      };
+    }
   }
 
+  // Advance any remaining delivery dispatches and legitimate arrivals up to real nowMs
+  // (never delaying legitimate deliveries behind the offline activity cap, and never
+  // retroactively applying them to offline activities that already ran above).
+  const postHorizonDel = advanceDeliveries(next, nowMs);
+  next = postHorizonDel.state;
+  deliveredOfflineItems.push(...postHorizonDel.newlyOwnedItemIds);
+
+  // Settle any pending competition whose expectedEndAtMs <= real nowMs
+  if (
+    next.pendingCompetition &&
+    !next.pendingCompetition.settled &&
+    nowMs >= next.pendingCompetition.expectedEndAtMs
+  ) {
+    next = settlePendingCompetition(next, next.pendingCompetition.expectedEndAtMs);
+  }
+
+  // Always consume real nowMs so subsequent ticks never re-credit capped offline time
   next = awardChapterGoals({
     ...next,
-    lastProcessedAtMs: effectiveNowMs,
+    lastProcessedAtMs: nowMs,
   });
 
   if (
@@ -718,8 +820,8 @@ export function processClockTick(
     next = {
       ...next,
       offlineSummary: {
-        fromMs: state.lastProcessedAtMs,
-        toMs: effectiveNowMs,
+        fromMs: startMs,
+        toMs: nowMs,
         clampedElapsedMs,
         completedActions: completedOfflineActions,
         deliveredItemIds: deliveredOfflineItems,
@@ -731,4 +833,4 @@ export function processClockTick(
   return next;
 }
 
-export { orderEquipment, cancelDeliveryOrder, toggleTechniqueInLoadout };
+export { orderEquipment, cancelDeliveryOrder, equipOwnedItem, toggleTechniqueInLoadout };

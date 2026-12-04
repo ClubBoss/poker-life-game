@@ -9,6 +9,7 @@ import {
   getMaxSessionBudgetCents,
 } from '../../core/economy/ledger';
 import { CompetitionBroadcastView } from '../components/CompetitionBroadcastView';
+import { NpcPortrait } from '../components/NpcPortrait';
 import { SchoolBadge } from '../components/SchoolBadge';
 
 export function CareerScreen() {
@@ -104,9 +105,9 @@ export function CareerScreen() {
     budgetCheck.allowed;
 
   return (
-    <div className="flex flex-col gap-4 pb-24">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-bold text-[#F5EFE6]">Smalltown Poker Career</h1>
+    <div className="flex flex-col gap-3.5 pb-20">
+      <header className="flex flex-col gap-0.5">
+        <h1 className="text-lg font-bold text-[#F5EFE6]">Smalltown Poker Career</h1>
         <p className="text-xs text-[#B5ABA0]">
           Online and Live tracks progress side by side. Neither is locked behind the other.
         </p>
@@ -116,7 +117,7 @@ export function CareerScreen() {
       <div
         role="tablist"
         aria-label="Career venue category"
-        className="grid grid-cols-3 gap-1.5 bg-[#1B1923] p-1 rounded-xl border border-[#FFE8C8]/10"
+        className="grid grid-cols-3 gap-1.5 bg-[#1A1824] p-1 rounded-xl border border-[#FFE8C8]/10"
       >
         {(
           [
@@ -147,7 +148,7 @@ export function CareerScreen() {
       </div>
 
       {/* Environment Context Explanation */}
-      <div className="px-3.5 py-2.5 rounded-xl bg-[#1B1923] border border-[#FFE8C8]/10 text-xs text-[#B5ABA0] leading-relaxed">
+      <div className="px-3.5 py-2.5 rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 text-xs text-[#B5ABA0] leading-relaxed">
         {envFilter === 'online' && (
           <>
             <strong className="text-[#F5EFE6]">{t('career.online.title')}:</strong>{' '}
@@ -180,10 +181,10 @@ export function CareerScreen() {
               key={v.id}
               type="button"
               onClick={() => setSelectedVenueId(v.id)}
-              className={`w-full text-left rounded-xl px-4 py-3 border transition-colors ${
+              className={`w-full text-left rounded-xl px-3.5 py-3 border transition-colors ${
                 isSelected
-                  ? 'bg-[#252231] border-[#E8A449]'
-                  : 'bg-[#1E1C26] border-[#FFE8C8]/10 hover:border-[#FFE8C8]/25'
+                  ? 'bg-[#242131] border-[#E8A449]'
+                  : 'bg-[#1A1824] border-[#FFE8C8]/10 hover:border-[#FFE8C8]/25'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -210,9 +211,10 @@ export function CareerScreen() {
                   </>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2 mt-2">
+              <div className="flex flex-wrap items-center gap-2.5 mt-2.5">
                 {seatNpcs.slice(0, 3).map((npc) => (
-                  <span key={npc.id} className="inline-flex items-center gap-1 text-xs text-[#B5ABA0]">
+                  <span key={npc.id} className="inline-flex items-center gap-1.5 text-xs text-[#C7BEB4]">
+                    <NpcPortrait npc={npc} size="sm" />
                     <span>{npc.name.split(' ')[0]}</span>
                     <SchoolBadge school={npc.school} compact />
                   </span>
@@ -230,7 +232,7 @@ export function CareerScreen() {
       {selectedVenue && (
         <section
           aria-label="Session budget and entry"
-          className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/12 px-4 py-3.5 flex flex-col gap-3"
+          className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/12 px-4 py-3.5 flex flex-col gap-3"
         >
           {selectedVenue.accountingType === 'cash' ? (
             <>

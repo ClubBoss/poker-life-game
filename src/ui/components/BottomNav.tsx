@@ -18,9 +18,9 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-0 right-0 z-40 safe-bottom bg-[#181620] border-t border-[#FFE8C8]/10"
+      className="fixed bottom-0 left-0 right-0 z-40 safe-bottom bg-[#16141F]/98 border-t border-[#FFE8C8]/12"
     >
-      <div className="mx-auto max-w-[460px] grid grid-cols-4 h-[58px]">
+      <div className="mx-auto max-w-[460px] grid grid-cols-4 h-[56px]">
         {TABS.map(({ id, labelKey, Icon }) => {
           const active = activeTab === id;
           const hint =
@@ -46,10 +46,10 @@ export function BottomNav() {
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 left-4 right-4 h-[2px] bg-[#E8A449]"
+                  className="absolute top-0 left-5 right-5 h-[2px] bg-[#E8A449] rounded-b-full"
                 />
               )}
-              <Icon className="w-5 h-5" aria-hidden="true" />
+              <Icon className="w-[19px] h-[19px]" aria-hidden="true" />
               <span className="text-[11px] font-medium whitespace-nowrap">
                 {t(labelKey)}
                 {id === 'character' && unspentPoints > 0 ? ` +${unspentPoints}` : ''}

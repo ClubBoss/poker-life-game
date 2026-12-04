@@ -1,21 +1,50 @@
 {
   "project": "Poker Life: Zero to Legend",
-  "version": "0.1.0",
-  "provenance": "All visual game assets in this prototype are original procedural pixel-art and vector sprites generated locally in TypeScript (src/game/assets/pixelRoomRenderer.ts and src/game/scenes/TableScene.ts) with zero external image URLs, zero copyrighted game rips, and zero third-party unlicensed audio.",
-  "audio": "Optional synthesized Web Audio tones generated locally in src/adapters/audio/soundFx.ts with user mute toggle.",
+  "version": "0.2.0",
+  "shippedAssets": {
+    "roomSprites": {
+      "source": "src/game/assets/pixelRoomRenderer.ts",
+      "type": "original-procedural-pixel-art",
+      "status": "shipped",
+      "notes": "Modular depth-sorted isometric pixel-art room architecture, lighting, furniture tiers, animated aquarium, multi-frame hero sprite animations, and off-home vignette overlays."
+    },
+    "tableScene": {
+      "source": "src/game/scenes/TableScene.ts",
+      "type": "original-procedural-canvas-vector",
+      "status": "shipped",
+      "notes": "Heads-Up and 6-max felt poker broadcast renderer with seat portraits, dealer puck, chip stacks, cards, and action cues."
+    },
+    "audio": {
+      "source": "src/adapters/audio/soundFx.ts",
+      "type": "original-web-audio-synth",
+      "status": "shipped",
+      "notes": "Optional synthesized Web Audio tones with mute toggle; zero third-party audio files."
+    }
+  },
+  "referenceOnlyExcludedFromDist": {
+    "path": "public/assets/aistudio/",
+    "excludedBy": "vite.config.ts (exclude-aistudio-reference-attachments plugin)",
+    "notes": "Session design prompts and visual reference images kept in workspace for engineering reference only; never loaded by runtime code and stripped from production dist/."
+  },
   "fonts": [
     {
       "family": "Fraunces",
-      "license": "SIL Open Font License 1.1"
+      "fallback": "Georgia, Cambria, serif",
+      "license": "SIL Open Font License 1.1",
+      "delivery": "Google Fonts stylesheet with local system serif fallback"
     },
     {
       "family": "Plus Jakarta Sans",
-      "license": "SIL Open Font License 1.1"
+      "fallback": "system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "license": "SIL Open Font License 1.1",
+      "delivery": "Google Fonts stylesheet with local system sans fallback"
     },
     {
       "family": "JetBrains Mono",
-      "license": "SIL Open Font License 1.1"
+      "fallback": "ui-monospace, SFMono-Regular, Menlo, monospace",
+      "license": "SIL Open Font License 1.1",
+      "delivery": "Google Fonts stylesheet with local system monospace fallback"
     }
   ],
-  "provisionalArtNotes": "Isometric room sprites and character frames are modular, depth-sorted, code-drawn pixel art authored to match the warm twilight golden-hour diorama direction. They are clean, internally consistent provisional prototype sprites ready to be swapped 1-for-1 with bespoke pixel-art sprite sheets by slot ID."
+  "provisionalArtNotes": "All in-game pixel art is original code-authored procedural pixel art tailored to the warm twilight cozy diorama direction. Modular slot IDs allow 1-for-1 replacement with hand-painted sprite sheets in future content waves."
 }

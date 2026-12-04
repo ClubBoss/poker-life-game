@@ -1,4 +1,14 @@
-import { ArrowRight, CheckCircle2, Package, RotateCcw, ShoppingBag, Users, BookMarked, Sliders } from 'lucide-react';
+import {
+  ArrowRight,
+  BookMarked,
+  CheckCircle2,
+  Package,
+  RotateCcw,
+  ShieldCheck,
+  ShoppingBag,
+  Sliders,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useGameStore } from '../../application/store/gameStore';
 import {
@@ -9,9 +19,13 @@ import {
 } from '../../content/catalogs/gameCatalog';
 import { t } from '../../content/locales/en';
 import { canOrderEquipment } from '../../core/delivery/delivery';
-import { formatCashCents } from '../../core/economy/ledger';
+import { formatCashCents, getDiscretionaryCashCents } from '../../core/economy/ledger';
 import { previewEquipmentInstall } from '../../core/progression/effects';
+import type { RoomSlotId } from '../../core/types';
+import { NpcPortrait } from '../components/NpcPortrait';
 import { SchoolBadge } from '../components/SchoolBadge';
+
+const SLOT_ORDER: RoomSlotId[] = ['chair', 'desk', 'bed', 'computer', 'decor'];
 
 export function WorldScreen() {
   const state = useGameStore((s) => s.state);
@@ -20,6 +34,7 @@ export function WorldScreen() {
   const setWorldSubTab = useGameStore((s) => s.setWorldSubTab);
   const cmdOrderEquipment = useGameStore((s) => s.cmdOrderEquipment);
   const cmdCancelDelivery = useGameStore((s) => s.cmdCancelDelivery);
+  const cmdEquipOwnedItem = useGameStore((s) => s.cmdEquipOwnedItem);
   const toggleSoundMuted = useGameStore((s) => s.toggleSoundMuted);
   const toggleReducedMotion = useGameStore((s) => s.toggleReducedMotion);
   const toggleAdvancedDefault = useGameStore((s) => s.toggleAdvancedDefault);
@@ -31,13 +46,22 @@ export function WorldScreen() {
   const activeDeliveries = state.deliveries.filter(
     (d) => d.status === 'ordered' || d.status === 'in_transit',
   );
+  const discretionaryCents = getDiscretionaryCashCents(state.economy);
+
+  const ownedBySlot = SLOT_ORDER.map((slot) => {
+    const ownedInSlot = state.ownedItemIds
+      .map((id) => EQUIPMENT_CATALOG[id])
+      .filter((def): def is NonNullable<typeof def> => Boolean(def && def.slot === slot))
+      .sort((a, b) => b.tier - a.tier);
+    return { slot, items: ownedInSlot };
+  }).filter((entry) => entry.items.length > 1);
 
   return (
-    <div className="flex flex-col gap-4 pb-24">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-bold text-[#F5EFE6]">Smalltown</h1>
+    <div className="flex flex-col gap-3.5 pb-20">
+      <header className="flex flex-col gap-0.5">
+        <h1 className="text-lg font-bold text-[#F5EFE6]">Smalltown</h1>
         <p className="text-xs text-[#B5ABA0]">
-          Order real-time room upgrades, review local regulars, and track Chapter 1 progress.
+          Order real-time room upgrades, meet local regulars, and track Chapter 1.
         </p>
       </header>
 
@@ -45,7 +69,7 @@ export function WorldScreen() {
       <div
         role="tablist"
         aria-label="World sections"
-        className="grid grid-cols-4 gap-1 bg-[#1B1923] p-1 rounded-xl border border-[#FFE8C8]/10"
+        className="grid grid-cols-4 gap-1 bg-[#1A1824] p-1 rounded-xl border border-[#FFE8C8]/10"
       >
         {(
           [
@@ -78,9 +102,22 @@ export function WorldScreen() {
 
       {/* SHOP & DELIVERY QUEUE */}
       {worldSubTab === 'shop' && (
-        <section aria-label="Room equipment shop" className="flex flex-col gap-3">
+        <section aria-label="Room equipment shop" className="flex flex-col gap-2.5">
+          {/* Discretionary Upgrade Budget Strip */}
+          <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-1.5 text-[#B5ABA0] min-w-0">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#62BF94] shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {formatCashCents(state.economy.protectedLivingCents)} living reserve protected
+              </span>
+            </div>
+            <span className="font-mono-nums font-semibold text-[#E8A449] whitespace-nowrap shrink-0">
+              Spendable {formatCashCents(discretionaryCents)}
+            </span>
+          </div>
+
           {activeDeliveries.length > 0 && (
-            <div className="rounded-xl bg-[#201E2B] border border-[#5B9BD5]/35 px-3.5 py-3 flex flex-col gap-2">
+            <div className="rounded-xl bg-[#1F1D2C] border border-[#5B9BD5]/35 px-3.5 py-3 flex flex-col gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7AB3E6]">
                 <Package className="w-4 h-4" aria-hidden="true" />
                 <span>In Delivery Queue ({activeDeliveries.length}/2)</span>
@@ -115,6 +152,7 @@ export function WorldScreen() {
 
           {shopItems.map((item) => {
             const owned = state.ownedItemIds.includes(item.id);
+            const installed = state.installedEquipment[item.slot] === item.id;
             const inTransit = activeDeliveries.some((d) => d.itemId === item.id);
             const orderCheck = canOrderEquipment(state, item.id);
             const effectLines = previewEquipmentInstall(state, item.id);
@@ -122,16 +160,18 @@ export function WorldScreen() {
             return (
               <div
                 key={item.id}
-                className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-4 py-3.5 flex flex-col gap-2.5"
+                className={`rounded-xl bg-[#1A1824] border px-3.5 py-3 flex flex-col gap-2.5 ${
+                  installed ? 'border-[#4EA87E]/35' : 'border-[#FFE8C8]/10'
+                }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h3 className="text-sm font-semibold text-[#F5EFE6]">{item.name}</h3>
-                      <span className="text-xs text-[#9A9086] capitalize">{item.slot}</span>
+                      <span className="text-[11px] text-[#9A9086] capitalize">{item.slot}</span>
                     </div>
                     <p className="text-xs text-[#B5ABA0] mt-0.5 leading-snug">{item.description}</p>
-                    <div className="text-xs text-[#9A9086] mt-1">
+                    <div className="text-[11px] text-[#9A9086] mt-1">
                       Delivery: <span className="font-mono-nums">{item.deliveryDurationSec}s</span>{' '}
                       · Auto-installs on arrival
                     </div>
@@ -144,7 +184,7 @@ export function WorldScreen() {
                 </div>
 
                 {/* Exact Current -> Next Effect Preview */}
-                {effectLines.length > 0 && !owned && (
+                {effectLines.length > 0 && !installed && (
                   <div className="border-t border-[#FFE8C8]/10 pt-2 space-y-1">
                     {effectLines.map((line) => (
                       <div
@@ -162,12 +202,20 @@ export function WorldScreen() {
                   </div>
                 )}
 
-                <div className="flex items-center justify-end">
-                  {owned ? (
+                <div className="flex items-center justify-end gap-2">
+                  {installed ? (
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#62BF94] min-h-[36px]">
                       <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                       <span>Installed in Room</span>
                     </span>
+                  ) : owned ? (
+                    <button
+                      type="button"
+                      onClick={() => cmdEquipOwnedItem(item.id)}
+                      className="min-h-[40px] px-3.5 rounded-lg bg-[#2B2838] border border-[#E8A449]/40 text-xs font-semibold text-[#E8A449] hover:bg-[#363247]"
+                    >
+                      Equip Owned
+                    </button>
                   ) : inTransit ? (
                     <span className="text-xs font-medium text-[#7AB3E6] min-h-[36px] flex items-center">
                       Delivery in progress...
@@ -182,7 +230,7 @@ export function WorldScreen() {
                       className={`min-h-[44px] px-4 rounded-lg text-xs font-semibold transition-colors ${
                         orderCheck.allowed
                           ? 'bg-[#E8A449] text-[#14131A] hover:bg-[#F0B35E]'
-                          : 'bg-[#2A2736] text-[#78706A] cursor-not-allowed'
+                          : 'bg-[#252230] text-[#7D756D] cursor-not-allowed'
                       }`}
                     >
                       {orderCheck.allowed ? 'Order Delivery' : orderCheck.reason ?? 'Unavailable'}
@@ -192,6 +240,40 @@ export function WorldScreen() {
               </div>
             );
           })}
+
+          {/* Intentional Owned-Equipment Switcher (visible once at least 1 upgrade is owned) */}
+          {ownedBySlot.length > 0 && (
+            <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2">
+              <div className="text-xs font-semibold text-[#F5EFE6]">Owned Room Gear</div>
+              <div className="space-y-2">
+                {ownedBySlot.map(({ slot, items }) => (
+                  <div key={slot} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#9A9086] capitalize">{slot}</span>
+                    <div className="flex items-center gap-1.5">
+                      {items.map((eq) => {
+                        const active = state.installedEquipment[slot] === eq.id;
+                        return (
+                          <button
+                            key={eq.id}
+                            type="button"
+                            onClick={() => cmdEquipOwnedItem(eq.id)}
+                            aria-pressed={active}
+                            className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-medium transition-colors ${
+                              active
+                                ? 'bg-[#E8A449] text-[#14131A] font-semibold'
+                                : 'bg-[#262333] text-[#B5ABA0] hover:text-[#F5EFE6]'
+                            }`}
+                          >
+                            {eq.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -201,23 +283,26 @@ export function WorldScreen() {
           {Object.values(NPC_CATALOG).map((npc) => (
             <div
               key={npc.id}
-              className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-4 py-3 flex flex-col gap-1.5"
+              className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-3 flex items-start gap-3"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-sm font-semibold text-[#F5EFE6]">{npc.name}</span>
-                  <span className="text-xs text-[#9A9086] ml-1.5">"{npc.nickname}"</span>
+              <NpcPortrait npc={npc} size="md" />
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 truncate">
+                    <span className="text-sm font-semibold text-[#F5EFE6]">{npc.name}</span>
+                    <span className="text-xs text-[#9A9086] ml-1.5">"{npc.nickname}"</span>
+                  </div>
+                  <SchoolBadge school={npc.school} compact />
                 </div>
-                <SchoolBadge school={npc.school} compact />
-              </div>
-              <p className="text-xs text-[#B5ABA0] leading-snug">{npc.bio}</p>
-              <div className="text-[11px] text-[#9A9086] pt-0.5">
-                Signature Techniques:{' '}
-                <span className="text-[#F5EFE6]">
-                  {npc.equippedTechniqueIds
-                    .map((id) => TECHNIQUES_CATALOG[id]?.name ?? id)
-                    .join(', ')}
-                </span>
+                <p className="text-xs text-[#B5ABA0] leading-snug">{npc.bio}</p>
+                <div className="text-[11px] text-[#9A9086] pt-0.5">
+                  Techniques:{' '}
+                  <span className="text-[#F5EFE6]">
+                    {npc.equippedTechniqueIds
+                      .map((id) => TECHNIQUES_CATALOG[id]?.name ?? id)
+                      .join(', ')}
+                  </span>
+                </div>
               </div>
             </div>
           ))}
@@ -226,7 +311,7 @@ export function WorldScreen() {
 
       {/* STORY JOURNAL */}
       {worldSubTab === 'journal' && (
-        <section aria-label="Story chapter progress" className="flex flex-col gap-3">
+        <section aria-label="Story chapter progress" className="flex flex-col gap-2.5">
           <div className="rounded-xl bg-[#201D2A] border border-[#E8A449]/30 px-4 py-3">
             <div className="text-xs text-[#E8A449] font-semibold">
               Chapter 1: Smalltown Lights
@@ -245,8 +330,8 @@ export function WorldScreen() {
                 key={goal.id}
                 className={`rounded-xl px-4 py-3 border ${
                   done
-                    ? 'bg-[#1D2522] border-[#4EA87E]/35'
-                    : 'bg-[#1E1C26] border-[#FFE8C8]/10'
+                    ? 'bg-[#1A2420] border-[#4EA87E]/35'
+                    : 'bg-[#1A1824] border-[#FFE8C8]/10'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -267,7 +352,7 @@ export function WorldScreen() {
             );
           })}
 
-          <div className="rounded-xl bg-[#1A1822] border border-[#FFE8C8]/10 px-4 py-3 text-xs text-[#8C8278]">
+          <div className="rounded-xl bg-[#16141E] border border-[#FFE8C8]/8 px-4 py-3 text-xs text-[#8C8278]">
             Future Chapters (Harbor City Clubs, Rival Bosses Big Mike & The Fox, Balanced League)
             are planned for upcoming updates and are not enabled in this baseline.
           </div>
@@ -277,7 +362,7 @@ export function WorldScreen() {
       {/* SETTINGS & SAVE MANAGEMENT */}
       {worldSubTab === 'settings' && (
         <section aria-label="Game settings" className="flex flex-col gap-3">
-          <div className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 divide-y divide-[#FFE8C8]/10">
+          <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 divide-y divide-[#FFE8C8]/10">
             <div className="px-4 py-3 flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-medium text-[#F5EFE6]">Sound Effects</div>
@@ -286,7 +371,7 @@ export function WorldScreen() {
               <button
                 type="button"
                 onClick={toggleSoundMuted}
-                className="min-h-[44px] px-3.5 rounded-lg bg-[#2A2736] text-xs font-semibold text-[#F5EFE6]"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#272434] text-xs font-semibold text-[#F5EFE6]"
               >
                 {state.settings.soundMuted ? 'Muted' : 'On'}
               </button>
@@ -300,7 +385,7 @@ export function WorldScreen() {
               <button
                 type="button"
                 onClick={toggleReducedMotion}
-                className="min-h-[44px] px-3.5 rounded-lg bg-[#2A2736] text-xs font-semibold text-[#F5EFE6]"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#272434] text-xs font-semibold text-[#F5EFE6]"
               >
                 {state.settings.reducedMotion ? 'On' : 'Off'}
               </button>
@@ -314,14 +399,14 @@ export function WorldScreen() {
               <button
                 type="button"
                 onClick={toggleAdvancedDefault}
-                className="min-h-[44px] px-3.5 rounded-lg bg-[#2A2736] text-xs font-semibold text-[#F5EFE6]"
+                className="min-h-[44px] px-3.5 rounded-lg bg-[#272434] text-xs font-semibold text-[#F5EFE6]"
               >
                 {state.settings.advancedModeDefault ? 'Advanced' : 'Simple'}
               </button>
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-4 py-3.5 flex flex-col gap-2.5">
+          <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-4 py-3.5 flex flex-col gap-2.5">
             <div className="text-xs text-[#9A9086]">
               Local-first storage (IndexedDB + backup checkpoint) · Schema v{state.schemaVersion}
             </div>
@@ -349,7 +434,7 @@ export function WorldScreen() {
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="flex-1 min-h-[44px] rounded-lg bg-[#2A2736] text-[#F5EFE6] text-xs font-semibold"
+                  className="flex-1 min-h-[44px] rounded-lg bg-[#272434] text-[#F5EFE6] text-xs font-semibold"
                 >
                   Cancel
                 </button>

@@ -31,9 +31,9 @@ export function CharacterScreen() {
   const nextCareerXp = careerXpForNextLevel(state.careerLevel);
 
   return (
-    <div className="flex flex-col gap-5 pb-24">
+    <div className="flex flex-col gap-4 pb-20">
       {/* Career Header */}
-      <header className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-4 py-3.5 flex flex-col gap-2">
+      <header className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/12 px-4 py-3 flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h1 className="text-lg font-bold text-[#F5EFE6] truncate">{state.heroName}</h1>
           {state.unspentAttributePoints > 0 && (
@@ -55,7 +55,7 @@ export function CharacterScreen() {
             {state.careerXp} / {nextCareerXp} XP
           </span>
         </div>
-        <div className="h-1.5 w-full rounded-full bg-[#2A2736] overflow-hidden">
+        <div className="h-1.5 w-full rounded-full bg-[#272434] overflow-hidden">
           <div
             className="h-full bg-[#E8A449]"
             style={{ width: `${Math.min(100, (state.careerXp / nextCareerXp) * 100)}%` }}
@@ -64,7 +64,7 @@ export function CharacterScreen() {
       </header>
 
       {/* Permanent Base Attributes with Mandatory Stat Clarity Previews */}
-      <section aria-label="Permanent base attributes" className="flex flex-col gap-2.5">
+      <section aria-label="Permanent base attributes" className="flex flex-col gap-2">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-base font-semibold text-[#F5EFE6]">Permanent Attributes</h2>
           <p className="text-xs text-[#9A9086]">
@@ -81,7 +81,7 @@ export function CharacterScreen() {
             return (
               <div
                 key={attrId}
-                className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2"
+                className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -105,7 +105,7 @@ export function CharacterScreen() {
                     className={`min-h-[44px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                       canSpend
                         ? 'bg-[#E8A449] text-[#14131A] hover:bg-[#F0B35E]'
-                        : 'bg-[#2A2736] text-[#78706A] cursor-not-allowed'
+                        : 'bg-[#252230] text-[#78706A] cursor-not-allowed'
                     }`}
                   >
                     <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -156,7 +156,7 @@ export function CharacterScreen() {
         )}
 
         {/* Transparent Soft-Counter Diagram */}
-        <div className="rounded-xl bg-[#1B1923] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2">
+        <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#F5EFE6]">School Tendencies</span>
             <span className="text-[11px] text-[#9A9086]">Contextual behavior, not flat win %</span>
@@ -190,8 +190,8 @@ export function CharacterScreen() {
                 key={tech.id}
                 className={`rounded-xl px-3.5 py-3 border flex flex-col gap-1.5 ${
                   equipped
-                    ? 'bg-[#252231] border-[#E8A449]/60'
-                    : 'bg-[#1E1C26] border-[#FFE8C8]/10'
+                    ? 'bg-[#242131] border-[#E8A449]/60'
+                    : 'bg-[#1A1824] border-[#FFE8C8]/10'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -218,10 +218,10 @@ export function CharacterScreen() {
                     aria-pressed={equipped}
                     className={`min-h-[44px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                       equipped
-                        ? 'bg-[#2F3F38] text-[#62BF94] hover:bg-[#3A4D45]'
+                        ? 'bg-[#253730] text-[#62BF94] hover:bg-[#30473E]'
                         : canEquipMore && editCheck.allowed
-                          ? 'bg-[#2B2838] text-[#F5EFE6] hover:bg-[#38344A]'
-                          : 'bg-[#22202B] text-[#6E6762] cursor-not-allowed'
+                          ? 'bg-[#272434] text-[#F5EFE6] hover:bg-[#353147]'
+                          : 'bg-[#201E29] text-[#6E6762] cursor-not-allowed'
                     }`}
                   >
                     {equipped ? (
@@ -241,7 +241,7 @@ export function CharacterScreen() {
       </section>
 
       {/* Permanent Learned Skills */}
-      <section aria-label="Permanent learned skills" className="flex flex-col gap-2.5">
+      <section aria-label="Permanent learned skills" className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between">
           <h2 className="text-base font-semibold text-[#F5EFE6]">Learned Skills</h2>
           <span className="text-xs text-[#9A9086]">Never decay while away</span>
@@ -254,7 +254,7 @@ export function CharacterScreen() {
             return (
               <div
                 key={sid}
-                className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-3.5 py-2.5 flex flex-col gap-1.5"
+                className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-2.5 flex flex-col gap-1.5"
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-sm font-semibold text-[#F5EFE6]">{def.name}</span>
@@ -263,7 +263,7 @@ export function CharacterScreen() {
                   </span>
                 </div>
                 <p className="text-xs text-[#9A9086]">{def.context}</p>
-                <div className="h-1.5 w-full rounded-full bg-[#2A2736] overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-[#272434] overflow-hidden">
                   <div
                     className="h-full bg-[#5B9BD5]"
                     style={{ width: `${Math.min(100, (prog.xp / needed) * 100)}%` }}

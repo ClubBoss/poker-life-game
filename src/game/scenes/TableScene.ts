@@ -11,6 +11,13 @@ const SCHOOL_HEX: Record<SchoolId, number> = {
   adaptive: 0x5b9bd5,
 };
 
+function parseHexColor(hex: string | undefined, fallback: number): number {
+  if (!hex) return fallback;
+  const cleaned = hex.replace('#', '');
+  const parsed = Number.parseInt(cleaned, 16);
+  return Number.isNaN(parsed) ? fallback : parsed;
+}
+
 function rankLabel(rank: number): string {
   if (rank === 14) return 'A';
   if (rank === 13) return 'K';
@@ -23,14 +30,46 @@ function rankLabel(rank: number): string {
 function suitLabel(suit: Card['suit']): { symbol: string; color: string } {
   switch (suit) {
     case 'h':
-      return { symbol: '♥', color: '#C83737' };
+      return { symbol: '♥', color: '#C63434' };
     case 'd':
-      return { symbol: '♦', color: '#C83737' };
+      return { symbol: '♦', color: '#C63434' };
     case 's':
-      return { symbol: '♠', color: '#1A1C24' };
+      return { symbol: '♠', color: '#181A24' };
     case 'c':
-      return { symbol: '♣', color: '#1A1C24' };
+      return { symbol: '♣', color: '#181A24' };
   }
+}
+
+function formatShortAction(action: string): string {
+  switch (action) {
+    case 'fold':
+      return 'FOLD';
+    case 'check':
+      return 'CHECK';
+    case 'call':
+      return 'CALL';
+    case 'bet':
+      return 'BET';
+    case 'raise':
+      return 'RAISE';
+    case 'all_in':
+      return 'ALL-IN';
+    case 'post_sb':
+      return 'SB';
+    case 'post_bb':
+      return 'BB';
+    default:
+      return '';
+  }
+}
+
+function getInitials(name: string, isHero: boolean): string {
+  if (isHero) return 'YOU';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
 }
 
 export class TableScene extends Phaser.Scene {
@@ -42,10 +81,10 @@ export class TableScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.cameras.main.setBackgroundColor('#171620');
+    this.cameras.main.setBackgroundColor('#14121C');
     this.layerGroup = this.add.container(0, 0);
 
-    this.drawEmptyTable();
+    this.drawEmptyTable('online');
 
     this.unsubscribe = gameBridge.subscribeTable((vm) => {
       this.renderTable(vm);
@@ -59,47 +98,76 @@ export class TableScene extends Phaser.Scene {
     });
   }
 
-  private drawEmptyTable(): void {
+  private drawEmptyTable(environment: 'online' | 'live'): void {
     this.layerGroup.removeAll(true);
     const g = this.add.graphics();
-    // Mahogany wooden outer rail
-    g.fillStyle(0x47281e, 1);
-    g.fillRoundedRect(46, 42, 268, 154, 72);
-    g.lineStyle(2, 0x734433, 1);
-    g.strokeRoundedRect(46, 42, 268, 154, 72);
-    // Deep emerald felt
-    g.fillStyle(0x164a37, 1);
-    g.fillRoundedRect(56, 52, 248, 134, 62);
-    g.lineStyle(1, 0x2c6e56, 0.7);
-    g.strokeRoundedRect(68, 64, 224, 110, 50);
+
+    // Subtle overhead warm room table shadow
+    g.fillStyle(0x0b0911, 0.72);
+    g.fillRoundedRect(42, 46, 276, 158, 76);
+
+    // Outer mahogany or dark walnut rail with bevel
+    const railOuter = environment === 'live' ? 0x522c1f : 0x3a2a38;
+    const railHighlight = environment === 'live' ? 0x87503a : 0x624d63;
+    const feltBase = environment === 'live' ? 0x164c38 : 0x174546;
+    const feltGlow = environment === 'live' ? 0x1f6249 : 0x1f595a;
+    const feltLine = environment === 'live' ? 0x358265 : 0x397c7e;
+
+    g.fillStyle(railOuter, 1);
+    g.fillRoundedRect(44, 40, 272, 156, 74);
+    g.lineStyle(2, railHighlight, 0.9);
+    g.strokeRoundedRect(45, 41, 270, 154, 73);
+
+    // Brass / warm trim inner lip
+    g.lineStyle(1, 0xc79557, 0.45);
+    g.strokeRoundedRect(54, 50, 252, 136, 63);
+
+    // Main felt surface
+    g.fillStyle(feltBase, 1);
+    g.fillRoundedRect(55, 51, 250, 134, 62);
+
+    // Soft center overhead lamp highlight on felt
+    g.fillStyle(feltGlow, 0.52);
+    g.fillEllipse(TABLE_W / 2, 118, 198, 92);
+
+    // Inner betting line
+    g.lineStyle(1, feltLine, 0.65);
+    g.strokeRoundedRect(69, 64, 222, 108, 48);
+
     this.layerGroup.add(g);
   }
 
   private drawCard(x: number, y: number, card: Card | null, small = false): void {
-    const w = small ? 18 : 26;
-    const h = small ? 26 : 36;
+    const w = small ? 19 : 27;
+    const h = small ? 27 : 37;
     const g = this.add.graphics();
 
+    // Subtle card drop shadow
+    g.fillStyle(0x0b0a10, 0.48);
+    g.fillRoundedRect(x - w / 2 + 1, y - h / 2 + 1.5, w, h, 3.5);
+
     if (!card) {
-      g.fillStyle(0x3a2d4c, 1);
-      g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 3);
-      g.lineStyle(1, 0x9c7b63, 0.9);
-      g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 3);
-      g.lineStyle(1, 0x624d7d, 0.7);
+      g.fillStyle(0x3a2a4d, 1);
+      g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 3.5);
+      g.lineStyle(1, 0xc99c6d, 0.85);
+      g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 3.5);
+      g.lineStyle(1, 0x6b528c, 0.75);
       g.strokeRoundedRect(x - w / 2 + 3, y - h / 2 + 3, w - 6, h - 6, 2);
+      g.fillStyle(0xe8a449, 0.55);
+      g.fillCircle(x, y, small ? 1.8 : 2.5);
       this.layerGroup.add(g);
       return;
     }
 
-    g.fillStyle(0xf9f4ec, 1);
-    g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 3);
-    g.lineStyle(1, 0x29242e, 0.8);
-    g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 3);
+    g.fillStyle(0xfbf7f0, 1);
+    g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 3.5);
+    g.lineStyle(1, 0x26212c, 0.85);
+    g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 3.5);
     this.layerGroup.add(g);
 
     const suit = suitLabel(card.suit);
     const txt = this.add
-      .text(x, y - (small ? 4 : 6), rankLabel(card.rank), {
+      .text(x, y - (small ? 5 : 7), rankLabel(card.rank), {
         fontFamily: 'JetBrains Mono, monospace',
         fontSize: small ? '9px' : '12px',
         fontStyle: 'bold',
@@ -107,9 +175,9 @@ export class TableScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
     const sTxt = this.add
-      .text(x, y + (small ? 5 : 8), suit.symbol, {
+      .text(x, y + (small ? 5 : 7), suit.symbol, {
         fontFamily: 'Plus Jakarta Sans, sans-serif',
-        fontSize: small ? '9px' : '12px',
+        fontSize: small ? '10px' : '13px',
         color: suit.color,
       })
       .setOrigin(0.5);
@@ -117,97 +185,166 @@ export class TableScene extends Phaser.Scene {
     this.layerGroup.add([txt, sTxt]);
   }
 
-  private renderTable(vm: TableViewModel): void {
-    this.drawEmptyTable();
+  private drawPotPlaque(potChips: number): void {
+    const g = this.add.graphics();
+    const px = TABLE_W / 2;
+    const py = 80;
 
-    // Pot chip indicator
+    g.fillStyle(0x14121c, 0.78);
+    g.fillRoundedRect(px - 54, py - 10, 108, 20, 10);
+    g.lineStyle(1, 0xe8a449, 0.55);
+    g.strokeRoundedRect(px - 54, py - 10, 108, 20, 10);
+
+    // Mini chip icon
+    g.fillStyle(0xe8a449, 1);
+    g.fillCircle(px - 42, py, 4.5);
+    g.lineStyle(1, 0xfbf7f0, 0.85);
+    g.strokeCircle(px - 42, py, 2.5);
+
+    this.layerGroup.add(g);
+
     const potText = this.add
-      .text(TABLE_W / 2, 82, `POT  ${vm.potChips} CHIPS`, {
+      .text(px + 6, py, `POT ${potChips} CH`, {
         fontFamily: 'JetBrains Mono, monospace',
-        fontSize: '11px',
+        fontSize: '10px',
         fontStyle: 'bold',
         color: '#F7D08A',
       })
       .setOrigin(0.5);
     this.layerGroup.add(potText);
+  }
 
-    // Community board cards (up to 5 slots)
-    const startBoardX = TABLE_W / 2 - 58;
+  private renderTable(vm: TableViewModel): void {
+    this.drawEmptyTable(vm.environment);
+    this.drawPotPlaque(vm.potChips);
+
+    // Community board cards (5 clean slots)
+    const startBoardX = TABLE_W / 2 - 60;
     for (let i = 0; i < 5; i++) {
-      const cx = startBoardX + i * 29;
+      const cx = startBoardX + i * 30;
       const card = vm.board[i] ?? null;
       if (card) {
-        this.drawCard(cx, 120, card, false);
+        this.drawCard(cx, 121, card, false);
       } else {
         const slot = this.add.graphics();
+        slot.fillStyle(0x0f3225, 0.35);
+        slot.fillRoundedRect(cx - 13.5, 121 - 18.5, 27, 37, 3.5);
         slot.lineStyle(1, 0x3b7a62, 0.45);
-        slot.strokeRoundedRect(cx - 13, 120 - 18, 26, 36, 3);
+        slot.strokeRoundedRect(cx - 13.5, 121 - 18.5, 27, 37, 3.5);
         this.layerGroup.add(slot);
       }
     }
 
-    // Well-spaced seat coordinates with clear margins around felt & cards
-    const seatCoords: { x: number; y: number; cardDx: number; cardDy: number }[] =
+    // Balanced seat coordinates with comfortable card clearance
+    const seatCoords: { x: number; y: number; cardDx: number; cardDy: number; badgeDy: number }[] =
       vm.format === 'hu'
         ? [
-            { x: 180, y: 218, cardDx: 0, cardDy: -33 }, // Hero bottom
-            { x: 180, y: 24, cardDx: 0, cardDy: 32 }, // Rival top
+            { x: 180, y: 217, cardDx: 0, cardDy: -35, badgeDy: -56 }, // Hero bottom
+            { x: 180, y: 24, cardDx: 0, cardDy: 34, badgeDy: 54 }, // Rival top
           ]
         : [
-            { x: 180, y: 218, cardDx: 0, cardDy: -33 }, // Seat 0 Hero bottom
-            { x: 46, y: 172, cardDx: 52, cardDy: 0 }, // Seat 1 bottom-left
-            { x: 46, y: 66, cardDx: 52, cardDy: 0 }, // Seat 2 top-left
-            { x: 180, y: 24, cardDx: 0, cardDy: 32 }, // Seat 3 top-center
-            { x: 314, y: 66, cardDx: -52, cardDy: 0 }, // Seat 4 top-right
-            { x: 314, y: 172, cardDx: -52, cardDy: 0 }, // Seat 5 bottom-right
+            { x: 180, y: 217, cardDx: 0, cardDy: -35, badgeDy: -56 }, // Seat 0 Hero bottom
+            { x: 48, y: 173, cardDx: 55, cardDy: 0, badgeDy: -22 }, // Seat 1 bottom-left
+            { x: 48, y: 66, cardDx: 55, cardDy: 0, badgeDy: 22 }, // Seat 2 top-left
+            { x: 180, y: 24, cardDx: 0, cardDy: 34, badgeDy: 54 }, // Seat 3 top-center
+            { x: 312, y: 66, cardDx: -55, cardDy: 0, badgeDy: 22 }, // Seat 4 top-right
+            { x: 312, y: 173, cardDx: -55, cardDy: 0, badgeDy: -22 }, // Seat 5 bottom-right
           ];
 
     vm.seats.forEach((seat, idx) => {
       const pos = seatCoords[idx] ?? seatCoords[0];
       const { x: sx, y: sy, cardDx, cardDy } = pos;
+      const boxW = 86;
+      const boxH = 32;
       const g = this.add.graphics();
 
-      if (seat.isActiveActor) {
+      // Active-actor amber halo
+      if (seat.isActiveActor && !seat.folded) {
+        g.fillStyle(0xe8a449, 0.18);
+        g.fillRoundedRect(sx - boxW / 2 - 3, sy - boxH / 2 - 3, boxW + 6, boxH + 6, 9);
         g.lineStyle(2, 0xe8a449, 1);
-        g.strokeRoundedRect(sx - 40, sy - 17, 80, 34, 8);
+        g.strokeRoundedRect(sx - boxW / 2 - 2, sy - boxH / 2 - 2, boxW + 4, boxH + 4, 8);
       }
 
-      g.fillStyle(seat.folded ? 0x1e1d26 : 0x262432, seat.folded ? 0.72 : 0.96);
-      g.fillRoundedRect(sx - 38, sy - 15, 76, 30, 7);
-      g.lineStyle(1.5, SCHOOL_HEX[seat.school], seat.folded ? 0.35 : 0.95);
-      g.strokeRoundedRect(sx - 38, sy - 15, 76, 30, 7);
+      const bgColor = seat.folded ? 0x1a1822 : seat.isHero ? 0x282336 : 0x22202e;
+      const borderColor = seat.allIn
+        ? 0xe8a449
+        : seat.folded
+          ? 0x433e4f
+          : SCHOOL_HEX[seat.school];
+
+      g.fillStyle(bgColor, seat.folded ? 0.72 : 0.97);
+      g.fillRoundedRect(sx - boxW / 2, sy - boxH / 2, boxW, boxH, 7);
+      g.lineStyle(1.5, borderColor, seat.folded ? 0.45 : 0.95);
+      g.strokeRoundedRect(sx - boxW / 2, sy - boxH / 2, boxW, boxH, 7);
+
+      // Left circular portrait medallion
+      const avX = sx - boxW / 2 + 13;
+      const avY = sy;
+      const avatarFill = seat.folded
+        ? 0x322f3c
+        : parseHexColor(seat.avatarColor, seat.isHero ? 0xe8a449 : SCHOOL_HEX[seat.school]);
+      const avatarRing = seat.folded
+        ? 0x524c5c
+        : parseHexColor(seat.accentColor, 0xf7d08a);
+
+      g.fillStyle(avatarFill, seat.folded ? 0.55 : 0.95);
+      g.fillCircle(avX, avY, 9.5);
+      g.lineStyle(1, avatarRing, seat.folded ? 0.4 : 0.9);
+      g.strokeCircle(avX, avY, 9.5);
+
       this.layerGroup.add(g);
 
-      const shortName = seat.isHero ? `${seat.name} (You)` : seat.name.split(' ')[0];
+      const initialsTxt = this.add
+        .text(avX, avY, getInitials(seat.name, seat.isHero), {
+          fontFamily: 'JetBrains Mono, monospace',
+          fontSize: seat.isHero ? '6.5px' : '8px',
+          fontStyle: 'bold',
+          color: seat.folded ? '#9A9086' : '#14121C',
+        })
+        .setOrigin(0.5);
+
+      const shortName = seat.isHero ? seat.name.slice(0, 7) : seat.name.split(' ')[0].slice(0, 8);
+      const textLeft = sx - boxW / 2 + 27;
+
       const nameTxt = this.add
-        .text(sx, sy - 5, shortName, {
+        .text(textLeft, sy - 6, shortName, {
           fontFamily: 'Plus Jakarta Sans, sans-serif',
-          fontSize: '10px',
+          fontSize: '9.5px',
           fontStyle: 'bold',
           color: seat.folded ? '#7E7872' : '#F5EFE6',
         })
-        .setOrigin(0.5);
+        .setOrigin(0, 0.5);
+
+      const stackColor = seat.folded ? '#6A6560' : seat.allIn ? '#F7D08A' : '#E8A449';
+      const stackLabel = seat.folded
+        ? 'FOLDED'
+        : seat.allIn
+          ? 'ALL-IN'
+          : `${seat.stackChips} ch`;
 
       const stackTxt = this.add
-        .text(sx, sy + 7, `${seat.stackChips} ch`, {
+        .text(textLeft, sy + 6, stackLabel, {
           fontFamily: 'JetBrains Mono, monospace',
-          fontSize: '9px',
-          color: seat.folded ? '#6A6560' : '#E8A449',
+          fontSize: '8.5px',
+          fontStyle: seat.allIn ? 'bold' : 'normal',
+          color: stackColor,
         })
-        .setOrigin(0.5);
+        .setOrigin(0, 0.5);
 
-      this.layerGroup.add([nameTxt, stackTxt]);
+      this.layerGroup.add([initialsTxt, nameTxt, stackTxt]);
 
+      // Dealer button
       if (seat.isDealer) {
         const dg = this.add.graphics();
-        dg.fillStyle(0xf5efe6, 1);
-        dg.fillCircle(sx + 34, sy - 13, 6.5);
-        dg.lineStyle(1, 0x1b1922, 1);
-        dg.strokeCircle(sx + 34, sy - 13, 6.5);
+        dg.fillStyle(0xf8f3eb, 1);
+        dg.fillCircle(sx + boxW / 2 - 2, sy - boxH / 2 + 1, 6.5);
+        dg.lineStyle(1.2, 0x181620, 1);
+        dg.strokeCircle(sx + boxW / 2 - 2, sy - boxH / 2 + 1, 6.5);
         const dTxt = this.add
-          .text(sx + 34, sy - 13, 'D', {
+          .text(sx + boxW / 2 - 2, sy - boxH / 2 + 1, 'D', {
             fontFamily: 'JetBrains Mono, monospace',
-            fontSize: '9px',
+            fontSize: '8.5px',
             fontStyle: 'bold',
             color: '#181620',
           })
@@ -215,11 +352,46 @@ export class TableScene extends Phaser.Scene {
         this.layerGroup.add([dg, dTxt]);
       }
 
+      // Action state badge positioned strictly away from hole cards and dealer puck
+      const shortAct = formatShortAction(seat.lastActionLabel);
+      if (seat.isActiveActor && shortAct && !seat.folded) {
+        const ag = this.add.graphics();
+        const isCenterTopOrBottom = Math.abs(sx - TABLE_W / 2) < 10;
+        const badgeX = isCenterTopOrBottom ? sx - boxW / 2 - 26 : sx;
+        const badgeY = isCenterTopOrBottom
+          ? sy
+          : sy < TABLE_H / 2
+            ? sy - boxH / 2 - 9
+            : sy + boxH / 2 + 9;
+        const badgeFill =
+          shortAct === 'ALL-IN' || shortAct === 'RAISE' || shortAct === 'BET'
+            ? 0xe8a449
+            : 0x2c2839;
+        const badgeTextCol =
+          shortAct === 'ALL-IN' || shortAct === 'RAISE' || shortAct === 'BET'
+            ? '#14121C'
+            : '#F5EFE6';
+        ag.fillStyle(badgeFill, 0.96);
+        ag.fillRoundedRect(badgeX - 20, badgeY - 6.5, 40, 13, 6);
+        ag.lineStyle(1, 0xffe8c8, 0.35);
+        ag.strokeRoundedRect(badgeX - 20, badgeY - 6.5, 40, 13, 6);
+        const aTxt = this.add
+          .text(badgeX, badgeY, shortAct, {
+            fontFamily: 'JetBrains Mono, monospace',
+            fontSize: '7.5px',
+            fontStyle: 'bold',
+            color: badgeTextCol,
+          })
+          .setOrigin(0.5);
+        this.layerGroup.add([ag, aTxt]);
+      }
+
+      // Hole cards for active (non-folded) seats
       if (!seat.folded) {
         const c1 = seat.holeCards ? seat.holeCards[0] : null;
         const c2 = seat.holeCards ? seat.holeCards[1] : null;
-        this.drawCard(sx + cardDx - 10, sy + cardDy, c1, true);
-        this.drawCard(sx + cardDx + 10, sy + cardDy, c2, true);
+        this.drawCard(sx + cardDx - 10.5, sy + cardDy, c1, true);
+        this.drawCard(sx + cardDx + 10.5, sy + cardDy, c2, true);
       }
     });
   }

@@ -6,9 +6,12 @@ export interface RoomViewModel {
   activeActivityId: string | null;
   hasPendingDelivery: boolean;
   hasOnlineCompetition: boolean;
+  hasLiveCompetition: boolean;
   reducedMotion: boolean;
   energy: number;
   tilt: number;
+  clockHour: number;
+  justInstalledSlot: string | null;
 }
 
 export interface TableSeatViewModel {
@@ -22,6 +25,9 @@ export interface TableSeatViewModel {
   isDealer: boolean;
   isActiveActor: boolean;
   folded: boolean;
+  allIn?: boolean;
+  avatarColor?: string;
+  accentColor?: string;
   lastActionLabel: string;
 }
 

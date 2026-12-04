@@ -1,49 +1,47 @@
 # Poker Life: Zero to Legend
 
-A local-first, mobile-portrait incremental career RPG in a fictional poker world built with **React 19 + strict TypeScript + Vite + Phaser 4 + Zustand + Vitest**.
+A local-first, mobile-portrait incremental poker career RPG built with **React 19 + strict TypeScript + Vite 8 + Phaser 4 + Zustand 5 + Vitest 5**.
 
 > All Cash and poker chips are fictional game progress. No real-money wagering, deposits, withdrawals, or prizes of real value exist in this application.
 
-## Checkpoint Status
+## Current Milestone Status
 
-- **Checkpoint A (Foundation & First Connected Loop): Completed**
-  - Buildable React/TypeScript/Vite shell with isolated Phaser `RoomScene` (`Phaser.CANVAS`, crisp `pixelArt: true`, depth-sorted modular isometric layers, animated character states for idle/work/study/rest/eat, and golden-hour lighting).
-  - Pure TypeScript simulation (`src/core/`) decoupled from React, Phaser, DOM, and Node; injectable `Clock` (`SystemClock` / `FakeClock`), five needs, discrete-unit activities, unified Cash integer-cent ledger, versioned save persistence (`SAVE_SCHEMA_VERSION = 1`) with IndexedDB + localStorage backup checkpoint, independent equipment delivery pipeline with visible isometric room upgrades, and engine-backed Stat Clarity previews.
-- **Checkpoint B (Automatic Competition & Builds): Completed**
-  - Deterministic NLHE HU & 6-max cash simulator (`src/core/poker/nlheSimulator.ts`) with separate forked `deckRng` and `policyRng` streams, exact 7-card evaluator (`src/core/poker/handEvaluator.ts`), dealer rotation, HU/6-max blind order, min-raise & short all-in reopening rules, uncalled bet returns, multi-way side pots, split pots, exact chip conservation, zero hidden-card leakage, and idempotent cash settlement without rerolls on refresh.
-  - 6 persistent NPC regulars, 3 tactical schools (Pressure / Control / Adaptive) with transparent contextual soft-counter diagram (no flat class-win multiplier), 6 techniques with capacity/slot enforcement & mastery tracking, protected living expenses (`$50.00`), Free Practice (0 Cash / 0 repeatable XP), and Phaser `TableScene` replay broadcast with Simple/Advanced action log and independent replay speed controls.
-- **Checkpoint C (Coherent First Handoff): Completed**
-  - Parallel Online vs Live Smalltown venues (neither locked behind the other), 5 functional room upgrades (Chair, Desk, Daybed, Dual-Screen Rig, Illuminated Reef Aquarium), Mentor Sal intro & Chapter 1 goals, bounded offline activity queue & informational away summary, zero-cash recovery path, and responsive portrait layout tested in headless Chromium at `393x852`, `375x667`, `430x932`, and centered `1440x900` desktop preview.
+- **Checkpoints A / B / C (Initial Playable Vertical Slice)**: Implemented and preserved.
+- **Wave G01 (Foundation Hardening + Premium First Experience)**: **Completed** (see `docs/BUILD_REPORT.md` for full evidence and residual risks).
+  - **G01-A — Technical Hardening**: Chronological real-time clock event processing across deliveries, competition settlements, and queued activities with strict 8-hour offline cap enforcement (no second-chunk double catch-up); strict integer-cent ledger invariants rejecting `NaN`/`Infinity`/negative underflows and protecting `$50.00` living expenses on discretionary upgrades while keeping essential food and free actions available; deep save validation + monotonic `saveRevision` selection across IndexedDB/localStorage + serialized write queue + cross-tab conflict detection (`BroadcastChannel` + `storage`); deterministic delivery arrival ordering, downgrade protection, and intentional owned-item slot switching; clean Vite 8 config and automated exclusion of `public/assets/aistudio/` reference attachments from `dist/`.
+  - **G01-B — Art Direction & First 5 Minutes**: Upgraded cozy twilight-and-amber isometric pixel-art room (`288x224` heroic framing, 3D cutaway slab, Bayer dithering, golden-hour window sunbeams, time-of-day tinting, visibly distinct Tier 1 vs Tier 2 furniture, 4-frame animated protagonist & reef aquarium, and diegetic off-home pixel-art vignettes for Bike Courier, Cafe Barista, and Live Club); room-led `TitleScreen` with bespoke SVG crest and above-the-fold CTA across `393x852`, `430x932`, `375x667`, `320x568`, and `1440x900`; compact mobile HUD (`48px` top bar + `56px` bottom nav = `12.2%` of `852px`) and living-game `HomeScreen`.
+  - **G01-C — Coherent Game Feel & Verification**: Polished Phaser `TableScene` (online vs live table styling, seat portrait medallions, clear `FOLDED`/`ALL-IN`/active-turn badges without card overlap), data-backed session takeaways, pixel-styled SVG portraits for all 6 Smalltown regulars, owned room gear switcher in World Shop, and end-to-end headless Chromium verification.
 
 ## Project Structure
 
-- `src/core/` — Pure simulation state, unified Cash ledger, needs, builds, deliveries, Stat Clarity effect engine, and NLHE simulator.
-- `src/content/` — Validated data catalogs (`gameCatalog.ts`, `validateCatalog.ts`) and localization dictionary (`locales/en.ts`, RU-ready keys).
-- `src/adapters/` — Injectable `Clock`, deterministic `Mulberry32Rng`, versioned IndexedDB/localStorage `SaveStorageAdapter` (plus `InMemoryStorageAdapter`), and optional mute-aware Web Audio tones.
-- `src/application/store/gameStore.ts` — Zustand view/application store and command dispatcher.
-- `src/game/` — Phaser `RoomScene`, `TableScene`, original procedural pixel-art room generator (`pixelRoomRenderer.ts`), and typed React-to-Phaser `gameBridge.ts`.
-- `src/ui/` — Mobile-first portrait screens (`TitleScreen`, `HomeScreen`, `CareerScreen`, `CharacterScreen`, `WorldScreen`) and components (`PhaserCanvasHost`, `CompetitionBroadcastView`, `TopStatusBar`, `BottomNav`).
-- `tests/` — Vitest unit and integration test suites (`tests/unit/coreInvariants.test.ts`, `tests/unit/pokerEngine.test.ts`, `tests/integration/fullCareerLoop.test.ts`).
+- `src/core/` — Pure deterministic simulation (`engine.ts`, `economy/ledger.ts`, `delivery/delivery.ts`, `builds/builds.ts`, `progression/effects.ts`, `poker/nlheSimulator.ts`, `poker/handEvaluator.ts`), decoupled from React, Phaser, DOM, and Node.
+- `src/content/` — Data catalogs (`catalogs/gameCatalog.ts`, `catalogs/validateCatalog.ts`) and localization dictionary (`locales/en.ts`).
+- `src/adapters/` — Injectable `Clock`, deterministic `Mulberry32Rng`, versioned IndexedDB/localStorage `SaveStorageAdapter` (plus `InMemoryStorageAdapter`), and mute-aware Web Audio UI tones.
+- `src/application/store/gameStore.ts` — Zustand store, smart save cadence, cross-tab sync, and React-to-Phaser snapshot publishing.
+- `src/game/` — Phaser `RoomScene`, `TableScene`, modular procedural pixel-art renderer (`assets/pixelRoomRenderer.ts`), and `bridge/gameBridge.ts`.
+- `src/ui/` — Mobile-first portrait screens (`TitleScreen`, `HomeScreen`, `CareerScreen`, `CharacterScreen`, `WorldScreen`) and reusable components (`PhaserCanvasHost`, `CompetitionBroadcastView`, `NpcPortrait`, `TopStatusBar`, `BottomNav`).
+- `tests/` — Vitest unit and integration suites (`tests/unit/coreInvariants.test.ts`, `tests/unit/g01Hardening.test.ts`, `tests/unit/pokerEngine.test.ts`, `tests/integration/fullCareerLoop.test.ts`).
 
 ## Commands
 
 ```bash
-npm run dev        # Start local Vite dev server on port 3000
+npm run dev        # Local Vite dev server on port 3000
 npm run typecheck  # Strict TypeScript check (tsc --noEmit)
-npm run lint       # Typecheck lint script
-npm test           # Run Vitest unit & integration test suite (15 tests)
-npm run build      # Production Vite build into dist/
+npm run lint       # TypeScript lint check (ESLint is not configured yet)
+npm test           # Vitest unit & integration test suite (21 tests across 4 files)
+npm run build      # Production Vite build into dist/ (excludes reference attachments)
 ```
 
-## Persistence & Provisional Art Notes
+## Persistence, Assets & Testing Disclosures
 
-- **Save Schema Version**: `1` (`src/core/types.ts` -> `SAVE_SCHEMA_VERSION`). Stored via IndexedDB with localStorage mirror + checksummed backup checkpoint; corrupt payloads never overwrite valid saves.
-- **Provisional Art**: Room architecture, modular furniture tiers, reef aquarium, and animated character frames are original procedural pixel-art canvases authored in `src/game/assets/pixelRoomRenderer.ts` (`public/assets/MANIFEST.json`). Each modular slot (`bed`, `desk`, `chair`, `computer`, `decor`) can be swapped 1-for-1 for hand-authored sprite sheets without changing simulation logic.
-- **Browser vs Physical Device Testing**: Layout, Phaser rendering, and user flows were verified in headless Chromium (`393x852`, `375x667`, `430x932`, `1440x900`). Physical iPhone Safari/Capacitor lifecycle and thermal/battery profiling remain a future milestone gate.
+- **Save Compatibility**: Local-first Schema v1 (`SAVE_SCHEMA_VERSION = 1`). Existing v1 saves load cleanly without resetting progress; unknown future schema versions are detected and blocked from silent overwrite.
+- **Provisional Original Art**: Room architecture, modular furniture tiers, protagonist loops, off-home vignettes, and Smalltown NPC portraits are original procedural pixel-art canvases and SVGs authored in `src/game/assets/pixelRoomRenderer.ts` and `src/ui/components/NpcPortrait.tsx` (tracked in `public/assets/MANIFEST.json`). Reference images in `public/assets/aistudio/` are never loaded at runtime and are stripped from `dist/` during build. Each room slot (`bed`, `desk`, `chair`, `computer`, `decor`) remains cleanly modular for future bespoke hand-painted sprite sheets.
+- **Headless Chromium vs Physical Devices**: Responsive layouts, Phaser canvases, interactive loops, overspend protection, real-time delivery, and reload persistence were verified in headless Chromium (`393x852`, `430x932`, `375x667`, `320x568`, `1440x900`). Physical iPhone Safari / Capacitor runtime, touch ergonomics, and thermal/battery profiling have **not** been executed yet.
 
-## Missing / Deferred Scope (Next Tasks)
+## Next Ranked Tasks (Deferred Scope)
 
-1. Chapter 2 Harbor City clubs, MTT/SNG tournament accounting, 9-max tables, and rival boss encounters (Big Mike, The Fox, etc.).
-2. Expanded catalog (10–12 techniques, Keystone slot, talent retraining, 20–30 items/events, additional work paths).
-3. Bespoke pixel-art sprite sheet pass replacing the provisional procedural room sprites and adding NPC pixel portraits.
-4. Capacitor iOS packaging and real-device performance/lifecycle verification.
+1. Hand-authored pixel-art sprite sheet pass for the isometric room, Tier 1/2/3 furniture, and protagonist animations (replacing procedural canvas primitives).
+2. Add ESLint + Prettier CI config and automated Playwright end-to-end regression suite in repo scripts.
+3. Expand Smalltown early-to-mid content depth (additional jobs, food/recovery items, study modules, and rival storylines before Chapter 2).
+4. Chapter 2 Harbor City clubs, separate MTT/SNG tournament accounting engine, and 9-max table support.
+5. Capacitor iOS packaging and real-device iPhone Safari/WKWebView lifecycle & performance profiling.

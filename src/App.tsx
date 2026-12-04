@@ -1,3 +1,4 @@
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useEffect } from 'react';
 import { useGameStore } from './application/store/gameStore';
 import { BottomNav } from './ui/components/BottomNav';
@@ -14,9 +15,14 @@ export default function App() {
   const activeTab = useGameStore((s) => s.activeTab);
   const toastMessage = useGameStore((s) => s.toastMessage);
   const toastTone = useGameStore((s) => s.toastTone);
+  const storageWarning = useGameStore((s) => s.storageWarning);
+  const multiTabConflict = useGameStore((s) => s.multiTabConflict);
   const init = useGameStore((s) => s.init);
   const tick = useGameStore((s) => s.tick);
   const clearToast = useGameStore((s) => s.clearToast);
+  const dismissStorageWarning = useGameStore((s) => s.dismissStorageWarning);
+  const reloadLatestFromStorage = useGameStore((s) => s.reloadLatestFromStorage);
+  const takeOverMultiTabSession = useGameStore((s) => s.takeOverMultiTabSession);
 
   useEffect(() => {
     init();
@@ -45,7 +51,7 @@ export default function App() {
 
   if (!hydrated) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-[#14131A] text-sm text-[#B5ABA0]">
+      <div className="min-h-dvh flex items-center justify-center bg-[#121019] text-sm text-[#B5ABA0]">
         Loading Smalltown Room...
       </div>
     );
@@ -56,16 +62,65 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh w-full bg-[#0F0E14] flex justify-center">
-      {/* Mobile-first portrait shell with clean centered desktop preview */}
-      <div className="w-full max-w-[460px] min-h-dvh bg-[#14131A] md:border-x md:border-[#FFE8C8]/10 flex flex-col relative">
+    <div className="min-h-dvh w-full bg-[#0E0C14] flex justify-center">
+      {/* Mobile-first portrait shell with refined centered desktop stage */}
+      <div className="w-full max-w-[460px] min-h-dvh bg-[#14121C] md:border-x md:border-[#FFE8C8]/10 md:shadow-[0_0_60px_rgba(0,0,0,0.6)] flex flex-col relative">
         <TopStatusBar />
+
+        {multiTabConflict && (
+          <div
+            role="alert"
+            className="mx-3.5 mt-2.5 px-3.5 py-2.5 rounded-xl bg-[#2A2029] border border-[#E8A449]/45 text-xs text-[#F5EFE6] flex flex-col gap-2"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#E8A449] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Another browser tab updated this career. Saving is paused here to prevent overwriting
+                newer progress.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void reloadLatestFromStorage()}
+                className="min-h-[38px] px-3 rounded-lg bg-[#E8A449] text-[#14131A] font-semibold inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reload Latest</span>
+              </button>
+              <button
+                type="button"
+                onClick={takeOverMultiTabSession}
+                className="min-h-[38px] px-3 rounded-lg border border-[#FFE8C8]/15 text-[#B5ABA0] hover:text-[#F5EFE6]"
+              >
+                Keep This Tab
+              </button>
+            </div>
+          </div>
+        )}
+
+        {storageWarning && !multiTabConflict && (
+          <div
+            role="status"
+            className="mx-3.5 mt-2.5 px-3.5 py-2 rounded-xl bg-[#2A1F24] border border-[#D95F59]/45 text-xs text-[#F5EFE6] flex items-center justify-between gap-2"
+          >
+            <span>{storageWarning}</span>
+            <button
+              type="button"
+              onClick={dismissStorageWarning}
+              aria-label="Dismiss storage notice"
+              className="text-[#B5ABA0] hover:text-[#F5EFE6] px-1 shrink-0"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {toastMessage && (
           <div
             role="status"
             aria-live="polite"
-            className={`mx-4 mt-2.5 px-3.5 py-2 rounded-lg text-xs font-medium border flex items-center justify-between gap-2 ${
+            className={`mx-3.5 mt-2.5 px-3.5 py-2 rounded-xl text-xs font-medium border flex items-center justify-between gap-2 ${
               toastTone === 'error'
                 ? 'bg-[#2C1E22] border-[#D95F59]/45 text-[#F5EFE6]'
                 : toastTone === 'success'
@@ -85,7 +140,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 px-4 pt-3">
+        <main className="flex-1 px-3.5 pt-2.5">
           {activeTab === 'home' && <HomeScreen />}
           {activeTab === 'career' && <CareerScreen />}
           {activeTab === 'character' && <CharacterScreen />}

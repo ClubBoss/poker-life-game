@@ -1,7 +1,7 @@
 import { FastForward, Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../../application/store/gameStore';
-import { TECHNIQUES_CATALOG, VENUES_CATALOG } from '../../content/catalogs/gameCatalog';
+import { NPC_CATALOG, TECHNIQUES_CATALOG, VENUES_CATALOG } from '../../content/catalogs/gameCatalog';
 import { formatCashCents } from '../../core/economy/ledger';
 import type { PokerSessionResult } from '../../core/types';
 import { gameBridge, type TableSeatViewModel } from '../../game/bridge/gameBridge';
@@ -55,6 +55,7 @@ export function CompetitionBroadcastView({
     const handSummary = result.hands.find((h) => h.handIndex === handIdx) ?? result.hands[0];
 
     const foldedSet = new Set<string>();
+    const allInSet = new Set<string>();
     const lastActionMap = new Map<string, string>();
     let revealedShowdown: Record<string, [import('../../core/types').Card, import('../../core/types').Card]> | undefined;
 
@@ -63,6 +64,9 @@ export function CompetitionBroadcastView({
       if (!ev || ev.handIndex !== handIdx) continue;
       if (ev.action === 'fold' && ev.actorId) {
         foldedSet.add(ev.actorId);
+      }
+      if (ev.action === 'all_in' && ev.actorId) {
+        allInSet.add(ev.actorId);
       }
       if (ev.actorId) {
         lastActionMap.set(ev.actorId, ev.action);
@@ -77,6 +81,9 @@ export function CompetitionBroadcastView({
       const holeCards = p.isHero
         ? handSummary?.heroHoleCards ?? null
         : revealedShowdown?.[p.participantId] ?? null;
+      const npcMeta = p.isHero ? null : NPC_CATALOG[p.participantId];
+      const folded = foldedSet.has(p.participantId);
+      const isAllIn = !folded && (allInSet.has(p.participantId) || (stackNow === 0 && (currentEvent?.potAfterChips ?? 0) > 0));
 
       return {
         seatIndex: p.seatIndex,
@@ -88,7 +95,10 @@ export function CompetitionBroadcastView({
         holeCards,
         isDealer: handSummary?.buttonSeatIndex === p.seatIndex,
         isActiveActor: currentEvent?.actorId === p.participantId,
-        folded: foldedSet.has(p.participantId),
+        folded,
+        allIn: isAllIn,
+        avatarColor: p.isHero ? '#E8A449' : npcMeta?.avatarColor,
+        accentColor: p.isHero ? '#F7D08A' : npcMeta?.accentColor,
         lastActionLabel: lastActionMap.get(p.participantId) ?? '',
       };
     });
@@ -120,6 +130,22 @@ export function CompetitionBroadcastView({
     return result.events.slice(start, clampedIdx + 1).reverse();
   }, [result.events, clampedIdx]);
 
+  const sessionTakeaway = useMemo(() => {
+    const wonHands = result.hands.filter((h) => h.heroNetChips > 0).length;
+    const showdowns = result.hands.filter((h) => h.wentToShowdown).length;
+    const biggestWin = result.hands.reduce((best, h) => Math.max(best, h.heroNetChips), 0);
+    const biggestLoss = result.hands.reduce((worst, h) => Math.min(worst, h.heroNetChips), 0);
+    const totalTriggers = result.techniqueTriggers.reduce((sum, t) => sum + t.count, 0);
+
+    if (result.netChips > 0) {
+      return `Won ${wonHands} of ${result.handsPlayed} hands (${showdowns} showdowns, best pot +${biggestWin} ch) with ${totalTriggers} build trigger${totalTriggers === 1 ? '' : 's'}.`;
+    }
+    if (result.netChips < 0) {
+      return `Won ${wonHands} of ${result.handsPlayed} hands (${showdowns} showdowns, toughest swing ${biggestLoss} ch). Review build matchups or study ranges before the rematch.`;
+    }
+    return `Finished even across ${result.handsPlayed} hands (${showdowns} showdowns) with ${totalTriggers} build trigger${totalTriggers === 1 ? '' : 's'}.`;
+  }, [result]);
+
   const isReplayFinished = clampedIdx >= totalEvents - 1;
   const netCents = result.netChips * result.chipValueCents;
 
@@ -148,9 +174,9 @@ export function CompetitionBroadcastView({
       </div>
 
       {/* Phaser Competition Table Visualization */}
-      <div className="rounded-2xl overflow-hidden border border-[#FFE8C8]/12 bg-[#171620]">
+      <div className="rounded-2xl overflow-hidden border border-[#FFE8C8]/14 bg-[#14121C] shadow-[0_12px_28px_rgba(0,0,0,0.45)]">
         <PhaserCanvasHost mode="table" testId="competition-table-canvas" />
-        <div className="px-3.5 py-2 bg-[#1E1C26] border-t border-[#FFE8C8]/10 flex flex-col gap-1">
+        <div className="px-3.5 py-2 bg-[#1A1824] border-t border-[#FFE8C8]/10 flex flex-col gap-1">
           <div className="text-xs font-medium text-[#F5EFE6] truncate">
             {tableViewModel.bannerText}
           </div>
@@ -166,13 +192,13 @@ export function CompetitionBroadcastView({
       </div>
 
       {/* Replay Controls (Single compact row, independent of real-time activity timer) */}
-      <div className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-2.5 py-2 flex items-center justify-between gap-1.5">
+      <div className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-2.5 py-2 flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => setPlaying((p) => !p)}
             aria-label={playing ? 'Pause replay' : 'Play replay'}
-            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#2A2736] text-[#F5EFE6] flex items-center justify-center hover:bg-[#353145]"
+            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#272434] text-[#F5EFE6] flex items-center justify-center hover:bg-[#332F44]"
           >
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
           </button>
@@ -183,7 +209,7 @@ export function CompetitionBroadcastView({
               setEventIdx((i) => Math.min(totalEvents - 1, i + 1));
             }}
             aria-label="Next event"
-            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#2A2736] text-[#F5EFE6] flex items-center justify-center hover:bg-[#353145]"
+            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#272434] text-[#F5EFE6] flex items-center justify-center hover:bg-[#332F44]"
           >
             <SkipForward className="w-4 h-4" />
           </button>
@@ -194,7 +220,7 @@ export function CompetitionBroadcastView({
               setPlaying(true);
             }}
             aria-label="Restart replay"
-            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#2A2736] text-[#B5ABA0] flex items-center justify-center hover:text-[#F5EFE6]"
+            className="min-w-[40px] min-h-[40px] rounded-lg bg-[#272434] text-[#B5ABA0] flex items-center justify-center hover:text-[#F5EFE6]"
           >
             <RotateCcw className="w-4 h-4" />
           </button>
@@ -209,7 +235,7 @@ export function CompetitionBroadcastView({
               className={`min-h-[40px] px-2.5 rounded-lg text-xs font-mono-nums font-semibold ${
                 speed === s
                   ? 'bg-[#E8A449] text-[#14131A]'
-                  : 'bg-[#2A2736] text-[#B5ABA0] hover:text-[#F5EFE6]'
+                  : 'bg-[#272434] text-[#B5ABA0] hover:text-[#F5EFE6]'
               }`}
             >
               {s}x
@@ -221,7 +247,7 @@ export function CompetitionBroadcastView({
               setPlaying(false);
               setEventIdx(Math.max(0, totalEvents - 1));
             }}
-            className="min-h-[40px] px-2.5 rounded-lg border border-[#FFE8C8]/15 text-xs font-medium text-[#F5EFE6] inline-flex items-center gap-1 hover:bg-[#2A2736] whitespace-nowrap"
+            className="min-h-[40px] px-2.5 rounded-lg border border-[#FFE8C8]/15 text-xs font-medium text-[#F5EFE6] inline-flex items-center gap-1 hover:bg-[#272434] whitespace-nowrap"
           >
             <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Result</span>
@@ -230,10 +256,10 @@ export function CompetitionBroadcastView({
       </div>
 
       {/* Simple vs Advanced Action Feed */}
-      <section className="rounded-xl bg-[#1E1C26] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2">
+      <section className="rounded-xl bg-[#1A1824] border border-[#FFE8C8]/10 px-3.5 py-3 flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-[#F5EFE6]">Action Feed</h3>
-          <div className="flex items-center gap-1 bg-[#14131A] p-0.5 rounded-lg border border-[#FFE8C8]/10">
+          <div className="flex items-center gap-1 bg-[#14121C] p-0.5 rounded-lg border border-[#FFE8C8]/10">
             <button
               type="button"
               onClick={() => setAdvancedMode(false)}
@@ -277,7 +303,7 @@ export function CompetitionBroadcastView({
       {(isReplayFinished || !isStillSettling) && (
         <section
           aria-label="Session result summary"
-          className="rounded-xl bg-[#221F2C] border border-[#E8A449]/35 px-4 py-3.5 flex flex-col gap-3"
+          className="rounded-xl bg-[#201D2A] border border-[#E8A449]/35 px-4 py-3.5 flex flex-col gap-3"
         >
           <div className="flex items-baseline justify-between gap-2">
             <div>
@@ -311,6 +337,8 @@ export function CompetitionBroadcastView({
               </div>
             </div>
           </div>
+
+          <p className="text-xs text-[#D3C9BE] leading-snug">{sessionTakeaway}</p>
 
           {result.accountingType === 'cash' && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#B5ABA0] border-t border-[#FFE8C8]/10 pt-2">
